@@ -273,6 +273,8 @@ describe("recorded host events (plan 260.2 Task 5)", () => {
       const events = h.script.stmRequests.filter((text) => text.includes("recorded into this session"));
       expect(events).toHaveLength(1);
       expect(must(events[0])).toContain(`[${String(recorded.id)}] event gate (result): ${GATE}`);
+      // The worker recorded it with a single call, so the same pass asked once more (plan 223 Task 0.6), with the same text.
+      expect(h.script.stmFollowUps.filter((text) => text === events[0])).toHaveLength(1);
       const ledger = await h.ledger();
       expect(ledger.eventCoverage).toBe(String(recorded.id));
       expect(ledger.observations.filter((item) => item.source?.kind === "event")).toHaveLength(1);

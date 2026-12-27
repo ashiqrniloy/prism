@@ -5,15 +5,15 @@
   "plan": "220.1",
   "gate": "M-4.1",
   "identity": {
-    "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+    "memoryModelCriteriaHash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
     "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
-    "harnessHash": "b7b3d338481ca95cedc89b90895eb951eadf029d78a3d90308bf5f404a749fe6",
+    "harnessHash": "f37c2a8479a2b48e631359db39f35f808671792b3c5cb507d720d04f7b794f8a",
     "partitionHash": "4de51695cc82cd57589f1d8bb132ab7053b145c543a85954845fd3bd0e2f5fd3",
     "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
   },
   "partition": "dev",
   "personas": 192,
-  "wallMs": 157336,
+  "wallMs": 136449,
   "result": {
     "checks": {
       "enforcement/+triggers/verified-trigger": {
@@ -84,5 +84,5 @@
     "pass": true
   },
   "pass": true,
-  "checkedAt": "2026-12-24T07:47:54.567Z"
+  "checkedAt": "2026-12-26T20:19:47.901Z"
 }

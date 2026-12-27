@@ -51,8 +51,13 @@ export interface ExchangeArchiveReport {
 
 export interface ExchangeArchiveOptions {
   readonly remember: MemoryFabric["remember"];
-  /** True when a note id already exists. The back-fill uses it to stay idempotent. */
+  /** True when a note id already exists: that part is not written again. The back-fill uses it to stay idempotent. */
   readonly exists?: (id: string) => Promise<boolean>;
+  /**
+   * True when the user forgot, held, withdrew or corrected a note of these ids. The whole exchange is then left out: the
+   * parts can be cut elsewhere than last time, so another part could carry the same words.
+   */
+  readonly withheld?: (ids: readonly string[]) => Promise<boolean>;
   /** The core entry-text limit an exchange is kept under; longer turns split into linked parts. */
   readonly maxTextChars: number;
   /** The write scope, resolved once at setup; `path` never holds history. */
@@ -406,7 +411,7 @@ function emptyReport(): ExchangeArchiveReport {
 }
 
 export function createExchangeArchive(options: ExchangeArchiveOptions): ExchangeArchive {
-  const { remember, exists, maxTextChars, scope } = options;
+  const { remember, exists, withheld, maxTextChars, scope } = options;
 
   async function pair(input: ExchangePair, writeOptions: MemoryFabricWriteOptions = {}): Promise<ExchangeArchiveReport> {
     const report = emptyReport();
@@ -450,12 +455,13 @@ export function createExchangeArchive(options: ExchangeArchiveOptions): Exchange
     }
     if (rendered.block !== "") contents = [...contents.slice(0, -1), `${contents[contents.length - 1]}${rendered.block}`];
     const ids = contents.map((_, part) => exchangeNoteId(sessionId, input.user.id, input.assistant.id, part));
-    if (exists !== undefined) {
-      const present = await Promise.all(ids.map((id) => exists(id)));
-      if (present.every(Boolean)) return { ...report, skipped: 1 };
-    }
+    // A run that stopped between two parts left the others: only what is missing is written.
+    const present = exists === undefined ? [] : await Promise.all(ids.map((id) => exists(id)));
+    if (present.length > 0 && present.every(Boolean)) return { ...report, skipped: 1 };
+    if (await withheld?.(ids)) return { ...report, skipped: 1 };
     let written = 0;
     for (const [part, content] of contents.entries()) {
+      if (present[part]) continue;
       // A part links to its siblings so recalling any one expands to the rest; a pathological turn
       // caps the edges at eight rather than writing a quadratic link list.
       const links =

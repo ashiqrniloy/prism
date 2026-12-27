@@ -1,0 +1,45 @@
+{
+  "kind": "223-sleep-long-run",
+  "journal": {
+    "campaignId": "campaign-8aae1a809226",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 1408123,
+    "attempts": [
+      {
+        "attemptId": "223-sleeps.nem3.scale.no-sleep@1",
+        "jobId": "223-sleeps.nem3.scale.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 652034
+      },
+      {
+        "attemptId": "223-sleeps.nem3.scale.full@1",
+        "jobId": "223-sleeps.nem3.scale.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 756089
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-sleeps.nem3.scale.full",
+      "attemptId": "223-sleeps.nem3.scale.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 756089
+    },
+    {
+      "id": "223-sleeps.nem3.scale.no-sleep",
+      "attemptId": "223-sleeps.nem3.scale.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 652034
+    }
+  ]
+}

@@ -12,9 +12,10 @@ import type { HostUi, JsonObject } from "@arnilo/prism";
  * The jobs Sleep knows, in the order a run takes them: `forget` first, so `conflicts` spends no call on a note about to
  * be archived; `semanticize` after `conflicts`, so the notes it compares against are already merged; then the
  * non-declarative jobs of plan 221 Task 5: `procedures` (repeated successful episodes), `triggers` (recurring
- * failures, no model call) and `skills` last, so it reads the procedures as this run left them.
+ * failures, no model call) and `skills`, so it reads the procedures as this run left them; and `pack` last (plan 223.1
+ * Task 5), because a note another job writes is stored plain again.
  */
-export const SLEEP_JOBS = ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills"] as const;
+export const SLEEP_JOBS = ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills", "pack"] as const;
 export type SleepJobName = (typeof SLEEP_JOBS)[number];
 
 /** Where one job's cursor stands for one scope: the store's change sequence and scope clock when it last ran. */

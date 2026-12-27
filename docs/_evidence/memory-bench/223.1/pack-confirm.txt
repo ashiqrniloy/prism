@@ -1,0 +1,4 @@
+{"recurring":{"N8":1671168,"NL":1515520,"S8":1859584,"SL":1654784,"ex":1187840,"exD":1048576,"allD":1028096},"W":{"N8":1073152,"NL":954368,"S8":1126400,"SL":1011712,"ex":860160,"exD":827392,"allD":798720},"scale":{"N8":7258112,"NL":6098944,"S8":7553024,"SL":6279168,"ex":5873664,"exD":5853184,"allD":5345280}}
+recurring | v8 full vs noSleep 11.3 | layout saves noSleep -9.3 full -11.0 | after layout: full vs noSleep 9.2 pack -21.6 pack+dict -30.8 pack all+dict -32.2 | pack+dict vs same store -36.6 | total vs today's v8 full -43.6
+W | v8 full vs noSleep 5.0 | layout saves noSleep -11.1 full -10.2 | after layout: full vs noSleep 6.0 pack -9.9 pack+dict -13.3 pack all+dict -16.3 | pack+dict vs same store -18.2 | total vs today's v8 full -26.5
+scale | v8 full vs noSleep 4.1 | layout saves noSleep -16.0 full -16.9 | after layout: full vs noSleep 3.0 pack -3.7 pack+dict -4.0 pack all+dict -12.4 | pack+dict vs same store -6.8 | total vs today's v8 full -22.5

@@ -1,12 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMemoryConformance } from "../../../system/src/ltm/conformance.js";
 import { analyzeLexical, createHashEmbedder, MemoryValidationError, queryLexical } from "../index.js";
 import { createSqliteMemoryStores } from "../sqlite/index.js";
+import type { MemoryVectorRecord } from "../types.js";
+import { downgradeToV7 } from "./sqlite-v7.js";
 
 const dirs: string[] = [];
 const opened: { close(): void }[] = [];
@@ -243,6 +245,7 @@ test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
 
   // Downgrade to the v2 index, keeping the row so the backfill has something to fill.
   const old = new Database(file);
+  downgradeToV7(old);
   old.exec(`UPDATE semantic_memory SET lex_keys='';
     DROP TABLE memory_scope_counter;
     ALTER TABLE semantic_memory DROP COLUMN status;
@@ -260,7 +263,7 @@ test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
   expect((await migrated.vectorStore.scanMetadata({ scope, limit: 5 })).rows.map((row) => row.id)).toEqual(["migrated"]);
   expect(await migrated.vectorStore.scopeCounter.increment({ tenantId: "t", resourceId: "r", name: "sessions" })).toBe(1);
   const version = new Database(file).query("PRAGMA user_version").get() as { user_version: number };
-  expect(version.user_version).toBe(7);
+  expect(version.user_version).toBe(8);
   expect(
     (await queryLexical(migrated.vectorStore, { ...scope, terms: [...analyzeLexical("routing-policy")], topK: 5 })).map((hit) => hit.id),
   ).toEqual(["migrated"]);
@@ -282,6 +285,7 @@ test("sqlite_reanalyzes_fields_another_analyzer_version_wrote", async () => {
   first.close();
   opened.splice(opened.indexOf(first), 1);
   const old = new Database(file);
+  downgradeToV7(old);
   old.exec(`UPDATE semantic_memory SET lex_text='generate release notes';
     ALTER TABLE memory_config DROP COLUMN lexical_version;
     PRAGMA user_version = 6;`);
@@ -290,7 +294,7 @@ test("sqlite_reanalyzes_fields_another_analyzer_version_wrote", async () => {
 
   const migrated = await open(file);
   const db = new Database(file);
-  expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(7);
+  expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(8);
   expect(db.query("SELECT lexical_version FROM memory_config").get()).toEqual({ lexical_version: 2 });
   expect(db.query("SELECT lex_text FROM semantic_memory").get()).toEqual({
     lex_text: [...analyzeLexical("generate the release notes")].join(" "),
@@ -311,4 +315,263 @@ test("sqlite_refuses_v1_schema", async () => {
   db.exec("PRAGMA user_version = 1");
   db.close();
   await expect(open(file)).rejects.toBeInstanceOf(MemoryValidationError);
+});
+
+/** Notes with a hole in the row ids, a retired one, an invalidated one and cues, as a used store has. */
+const usedNotes = (): MemoryVectorRecord[] =>
+  Array.from({ length: 12 }, (_, i) => ({
+    ...record(`n${i}`, `note ${i} about ${i % 2 ? "harbour" : "glacier"} number word${i}`, []),
+    sequence: i,
+    importance: i / 20,
+    metadata: {
+      status: i === 3 ? "retired" : "verified",
+      fabric: {
+        v: 1,
+        kind: i % 3 ? "fact" : "exchange",
+        session: "s1",
+        tRef: `2026-10-${10 + i}`,
+        keywords: [`key${i}`],
+        uses: [{ s: i }],
+        sourceEntryIds: [`entry-${i}`, "entry-shared"],
+        cues: { entities: ["Pier Office", `person ${i % 3}`] },
+      },
+      // Most notes repeat their source ids here; one names others, one names none and one is not in the usual order.
+      generated: {
+        by: "host",
+        ...(i === 4 ? {} : { sourceEntryIds: [`entry-${i}`, i === 6 ? "entry-other" : "entry-shared"] }),
+        ...(i === 8 ? { at: "2026-10-19T00:00:00Z" } : {}),
+      },
+    },
+    consent: { source: "user", scope: "thread", visible: true },
+  }));
+
+/** Everything a caller can read of the scope, with the lifecycle columns behind the scan. */
+async function readAll(stores: Awaited<ReturnType<typeof open>>, file: string) {
+  const v = stores.vectorStore;
+  const terms = ["harbour", "glacier", "word7", "key4", "note"].map((text) => [...analyzeLexical(text)]);
+  const db = new Database(file, { readonly: true });
+  const columns = db
+    .query("SELECT id, record, lex_text, lex_keys, lex_cues, status, storage, last_use_ordinal FROM semantic_memory ORDER BY id")
+    .all();
+  db.close();
+  return {
+    columns,
+    records: await v.getByThread(scope),
+    byId: await v.getByIds(scope, ["n2", "n7"]),
+    page: await v.listByThread({ ...scope, limit: 4 }),
+    scan: await v.scanMetadata({ scope, limit: 50 }),
+    session: await v.listBySession(scope, "s1"),
+    kinds: await v.countByKind(scope),
+    tags: await v.topTags(scope),
+    invalidated: await v.listInvalidated(scope),
+    changes: await v.scopeCounter.get({ tenantId: "t", resourceId: "r", name: "changes" }),
+    stats: await v.lexicalStats(scope, terms.flat()),
+    edges: await v.associations({ ...scope, nodes: ["n:n4", "n:n7"], perNode: 5 }),
+    hits: await Promise.all(terms.map((query) => queryLexical(v, { ...scope, terms: query, topK: 20 }))),
+  };
+}
+
+async function fillUsedStore(file: string) {
+  const stores = await open(file);
+  await stores.vectorStore.upsert(usedNotes());
+  await stores.vectorStore.delete({ ...scope, ids: ["n0", "n5"] });
+  await stores.vectorStore.invalidate(scope, [{ id: "n9", reason: "revoked", at: "2026-10-19T00:00:00Z" }]);
+  return stores;
+}
+const close = (stores: { close(): void }) => {
+  stores.close();
+  opened.splice(opened.indexOf(stores), 1);
+};
+const noteColumns = (file: string) => {
+  const db = new Database(file, { readonly: true });
+  const names = db
+    .query<{ name: string }, []>("PRAGMA table_info(semantic_memory)")
+    .all()
+    .map((column) => column.name);
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+  db.close();
+  return { names, version };
+};
+
+test("v7_file_migrates_to_v8_and_answers_the_same", async () => {
+  const file = path();
+  const first = await fillUsedStore(file);
+  const before = await readAll(first, file);
+  expect(before.hits.map((hits) => hits.length)).toEqual([4, 5, 1, 1, 9]);
+  close(first);
+  const old = new Database(file);
+  downgradeToV7(old);
+  old.close();
+  expect(noteColumns(file)).toMatchObject({ version: 7, names: expect.arrayContaining(["text"]) });
+
+  const migrated = await open(file);
+  expect(noteColumns(file).version).toBe(8);
+  expect(noteColumns(file).names).not.toContain("text");
+  expect(noteColumns(file).names[0]).toBe("row_key");
+  expect(await readAll(migrated, file)).toEqual(before);
+  // The migrated file has the schema of a new one: a write, an edit and a delete reach the index.
+  await migrated.vectorStore.upsert([record("late", "saffron", []), { ...record("n1", "saffron too", []), sequence: 1 }]);
+  await migrated.vectorStore.delete({ ...scope, ids: ["n7"] });
+  const found = async (text: string) =>
+    (await queryLexical(migrated.vectorStore, { ...scope, terms: [...analyzeLexical(text)], topK: 20 })).map((hit) => hit.id).sort();
+  expect(await found("saffron")).toEqual(["late", "n1"]);
+  expect(await found("word7")).toEqual([]);
+  close(migrated);
+  close(await open(file));
+});
+
+test("a_v7_record_without_an_embedding_migrates", async () => {
+  const file = path();
+  const first = await open(file);
+  await first.vectorStore.upsert([record("bare", "saffron", []), record("kept", "saffron", [])]);
+  close(first);
+  const old = new Database(file);
+  downgradeToV7(old);
+  old.exec("UPDATE semantic_memory SET record=json_remove(record,'$.embedding') WHERE id='bare'");
+  old.close();
+  const migrated = await open(file);
+  const read = async () => (await migrated.vectorStore.getByThread(scope)).map((row) => [row.id, row.text, row.embedding]).sort();
+  const expected = [
+    ["bare", "saffron", undefined],
+    ["kept", "saffron", []],
+  ];
+  expect(await read()).toEqual(expected as never);
+  await migrated.vectorStore.compact(scope);
+  expect(await read()).toEqual(expected as never);
+});
+
+test("migration_gives_back_the_pages_the_text_copy_held", async () => {
+  const file = path();
+  const first = await open(file);
+  await first.vectorStore.upsert(Array.from({ length: 60 }, (_, i) => record(`n${i}`, `${i} ${"filler ".repeat(500)}`, [])));
+  close(first);
+  const old = new Database(file);
+  downgradeToV7(old);
+  old.exec("VACUUM");
+  old.close();
+  const before = statSync(file).size;
+  await open(file);
+  expect(statSync(file).size).toBeLessThan(before * 0.8);
+});
+
+test("interrupted_v8_migration_leaves_v7_readable", async () => {
+  const file = path();
+  const first = await open(file, 2);
+  await first.vectorStore.upsert([record("kept", "saffron")]);
+  close(first);
+  const old = new Database(file);
+  downgradeToV7(old);
+  old.close();
+  const copy = path();
+  copyFileSync(file, copy);
+  // The dimensions check runs after the rebuild in the same transaction, so its failure stops a half-done open.
+  await expect(open(file, 3)).rejects.toBeInstanceOf(MemoryValidationError);
+  const dump = (at: string) => {
+    const db = new Database(at, { readonly: true });
+    const out = {
+      version: db.query("PRAGMA user_version").get(),
+      schema: db.query("SELECT type, name, sql FROM sqlite_master ORDER BY name").all(),
+      rows: db.query("SELECT rowid, * FROM semantic_memory").all(),
+      hits: db.query("SELECT rowid FROM semantic_memory_fts WHERE semantic_memory_fts MATCH '\"saffron\"'").all(),
+    };
+    db.close();
+    return out;
+  };
+  expect(dump(file)).toEqual(dump(copy));
+  expect(dump(file)).toMatchObject({ version: { user_version: 7 }, rows: [{ id: "kept", text: "saffron" }], hits: [{ rowid: 1 }] });
+  const retried = await open(file, 2);
+  expect((await retried.vectorStore.getByThread(scope)).map((row) => row.text)).toEqual(["saffron"]);
+});
+
+/** A store most of whose pages a delete freed. */
+async function sparseStore(file: string) {
+  const stores = await open(file);
+  const notes = Array.from({ length: 200 }, (_, i) => record(`n${i}`, `word${i} ${"filler ".repeat(200)}`, []));
+  await stores.vectorStore.upsert(notes);
+  await stores.vectorStore.delete({ ...scope, ids: notes.filter((_, i) => i % 10 !== 7).map((note) => note.id) });
+  return stores;
+}
+
+test("search_matches_the_right_note_after_reclaim", async () => {
+  const file = path();
+  const { vectorStore: v } = await sparseStore(file);
+  const found = async (text: string) =>
+    (await queryLexical(v, { ...scope, terms: [...analyzeLexical(text)], topK: 20 })).map((hit) => hit.id);
+  expect((await v.reclaimSpace()).freedBytes).toBeGreaterThan(0);
+  for (let i = 7; i < 200; i += 10) expect(await found(`word${i}`)).toEqual([`n${i}`]);
+  await v.upsert([record("late", "saffron", [])]);
+  await v.delete({ ...scope, ids: ["n17"] });
+  expect(await found("saffron")).toEqual(["late"]);
+  expect(await found("word17")).toEqual([]);
+  // The index and the edges point at a declared key, which VACUUM keeps; it may renumber an implicit row id.
+  const db = new Database(file, { readonly: true });
+  expect(db.query("SELECT pk FROM pragma_table_info('semantic_memory') WHERE name='row_key' AND type='INTEGER'").get()).toEqual({ pk: 1 });
+  db.close();
+});
+
+test("reclaim_returns_pages_to_the_file", async () => {
+  const file = path();
+  const { vectorStore: v } = await sparseStore(file);
+  const before = statSync(file).size;
+  const { freedBytes } = await v.reclaimSpace();
+  expect(freedBytes).toBeGreaterThan(before / 2);
+  expect(statSync(file).size).toBe(before - freedBytes);
+  // Nothing left to give back, and fewer than a fifth of the pages free: the file is not rewritten.
+  const { mtimeNs } = statSync(file, { bigint: true });
+  expect(await v.reclaimSpace()).toEqual({ freedBytes: 0 });
+  await v.delete({ ...scope, ids: ["n7"] });
+  const after = statSync(file, { bigint: true });
+  expect(after.mtimeNs).not.toBe(mtimeNs);
+  expect(await v.reclaimSpace()).toEqual({ freedBytes: 0 });
+  expect(statSync(file, { bigint: true }).mtimeNs).toBe(after.mtimeNs);
+});
+
+test("reclaim_on_a_busy_file_frees_nothing_and_does_not_fail", async () => {
+  const file = path();
+  const { vectorStore: v } = await sparseStore(file);
+  const before = statSync(file).size;
+  for (const hold of ["BEGIN; SELECT count(*) FROM semantic_memory", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"]) {
+    const other = new Database(file);
+    other.exec(hold);
+    const started = performance.now();
+    expect(await v.reclaimSpace()).toEqual({ freedBytes: 0 });
+    // It does not sit out the 5 s busy timeout, which would block every other caller of the process.
+    expect(performance.now() - started).toBeLessThan(2_000);
+    other.exec("ROLLBACK");
+    other.close();
+  }
+  expect(statSync(file).size).toBe(before);
+  expect((await v.reclaimSpace()).freedBytes).toBeGreaterThan(0);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(v.reclaimSpace({ signal: controller.signal })).rejects.toThrow(/aborted/i);
+});
+
+test("reclaim_drops_the_terms_of_deleted_notes_from_the_index", async () => {
+  const file = path();
+  const { vectorStore: v } = await sparseStore(file);
+  expect((await v.reclaimSpace()).freedBytes).toBeGreaterThan(0);
+  // The same notes in a file that never held the others: the deleted ones take no room, give or take page packing.
+  const fresh = path();
+  const kept = await open(fresh);
+  await kept.vectorStore.upsert(await v.getByThread(scope));
+  expect(statSync(file).size).toBeLessThanOrEqual(statSync(fresh).size + 2 * 4096);
+  const db = new Database(file);
+  db.exec("INSERT INTO semantic_memory_fts(semantic_memory_fts, rank) VALUES ('integrity-check', 1)");
+  db.close();
+});
+
+test("reclaim_shrinks_a_file_in_wal_mode", async () => {
+  const file = path();
+  const setup = await open(file);
+  const db = new Database(file);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.close();
+  close(setup);
+  const { vectorStore: v } = await sparseStore(file);
+  const onDisk = () => statSync(file).size + statSync(`${file}-wal`).size;
+  const before = onDisk();
+  expect((await v.reclaimSpace()).freedBytes).toBeGreaterThan(0);
+  expect(statSync(`${file}-wal`).size).toBe(0);
+  expect(onDisk()).toBeLessThan(before / 2);
 });

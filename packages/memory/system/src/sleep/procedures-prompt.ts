@@ -89,6 +89,17 @@ export interface ProposedProcedure extends MemoryProcedureInput {
   readonly key?: string;
 }
 
+/** An optional list the model left empty says nothing, so it is absent; the validator refuses an empty list. */
+const orAbsent = (value: unknown) => (Array.isArray(value) && value.length === 0 ? undefined : value);
+
+function withoutEmptyLists(when: unknown): unknown {
+  if (typeof when !== "object" || when === null || Array.isArray(when)) return when;
+  return Object.fromEntries(Object.entries(when).filter(([, value]) => orAbsent(value) !== undefined));
+}
+
+/** The reply says there is no procedure; any other reply without a usable proposal is malformed. */
+export const declinesProcedure = (text: string): boolean => replyObject(text)?.procedure === null;
+
 /**
  * The model's reply as one proposal, or `undefined` for none. The structure goes through the shared procedure
  * validator (plan 220 Task 2); a proposal with no `when` or no steps, an oversized summary, or a label outside the
@@ -107,7 +118,12 @@ export function parseProcedure(
   if (when === undefined || steps === undefined) return undefined;
   let structure: MemoryProcedureInput | undefined;
   try {
-    structure = validateProcedureInput({ when, steps, ...(preconditions === undefined ? {} : { preconditions }) });
+    const conditions = orAbsent(preconditions);
+    structure = validateProcedureInput({
+      when: withoutEmptyLists(when),
+      steps,
+      ...(conditions === undefined ? {} : { preconditions: conditions }),
+    });
   } catch (error) {
     if (error instanceof MemoryValidationError) return undefined;
     throw error;

@@ -1,0 +1,538 @@
+{
+  "schemaVersion": 1,
+  "kind": "223-freeze-sources",
+  "note": "What the plan 223 freeze record lists, and where each part is read from. Labels are written by hand; readiness.mjs --freeze computes every sha256 and copies every value. Never write a hash here.",
+  "aDevReport": "docs/_evidence/memory-bench/223/final/report.json",
+  "ownerItems": [
+    {
+      "id": "a-dev.decision-rule",
+      "question": "What decides the paired development check, and at what margin?",
+      "answer": "Pooled agent-work score (equal weight W1, W2, W3, W6, paired by persona): pass when its 95% lower bound is at least -2 points and no named row is worse (Holm over W1, W2, W3, W4, W6, LoCoMo, AMA-Bench). Harm is read before pass. A LoCoMo or AMA-Bench estimate more than 10 points worse blocks a pass and reads not decided. Anything else is not decided and goes to the owner. The registered 2-point verdict of each row is published and decides nothing.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "a-dev.full-config",
+      "question": "Which configuration is the full product in the paired check?",
+      "answer": "Arm agent-sleep: STM, Rehearsal with episodes, ltm preset agent, and Sleep after every third session; not gate M-5's +all arm. P is LTM alone with preset conversational, as a configuration on the frozen code.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "a-dev.models-and-cap",
+      "question": "Which models run the paired check, and under what cash cap?",
+      "answer": "Claude Haiku 5.5 for answer, worker and simulator; plan 223 Task 0.5's judges; hard cap 45 USD, bisection included.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "a-dev.scope",
+      "question": "Which suites run in the paired check, and which earlier gate directions are quoted instead of re-run?",
+      "answer": "Work-outcome (70 personas), LoCoMo, AMA-Bench, the lifecycle and session-bench-long (3 dev sessions) run. BEAM-100K and MemoryAgentBench-CR get one-history probes. M-1, M-4, M-4.1 and K-1 are quoted. The first paid check of plan 210's removals is dropped.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "freeze.wiki",
+      "question": "Is the wiki part of the frozen default product, or opt-in only?",
+      "answer": "Opt-in only: left out of the paid arm, kept in the offline suites and in the frozen hash.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "freeze.branch",
+      "question": "Which branch and merge state is frozen?",
+      "answer": "wip/0.17.0 after merging release/0.17.0 into it.",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    },
+    {
+      "id": "freeze.start-reminders",
+      "question": "Do proven reminders at session start stay off?",
+      "answer": "Yes, they stay off (ltm.triggers.startPairings is false).",
+      "by": "owner",
+      "decidedAt": "2026-12-26"
+    }
+  ],
+  "sources": [
+    {
+      "id": "202-levers",
+      "group": "lever",
+      "plans": [
+        "202"
+      ],
+      "label": "Plan 202 levers: the closure status of every source task",
+      "path": "docs/_evidence/memory-bench/210/decisions.json",
+      "read": {
+        "closure": "plan202Closure",
+        "enrichmentScreen": "plan202Task5"
+      }
+    },
+    {
+      "id": "202-closure",
+      "group": "lever",
+      "plans": [
+        "202"
+      ],
+      "label": "Plan 202 closure record",
+      "path": "docs/_evidence/memory-bench/202/closure.md"
+    },
+    {
+      "id": "202-lever-ledger",
+      "group": "lever",
+      "plans": [
+        "202",
+        "210"
+      ],
+      "label": "Feature ledger: every feature, its default and the plan 202 rows it imports",
+      "path": "docs/_evidence/memory-bench/210/feature-ledger.json",
+      "read": {
+        "closureSource": "closure202.source"
+      }
+    },
+    {
+      "id": "209-tuning",
+      "group": "tuning",
+      "plans": [
+        "209"
+      ],
+      "label": "Plan 209 made no tuning revision; its development screen",
+      "path": "docs/_evidence/memory-bench/209/screen/development-report.json",
+      "read": {
+        "screenedProductHash": "productHash"
+      },
+      "note": "tuning revision: none"
+    },
+    {
+      "id": "210-removals",
+      "group": "removal",
+      "plans": [
+        "210"
+      ],
+      "label": "The 14 features plan 210 removed",
+      "path": "docs/_evidence/memory-bench/210/decisions.json",
+      "read": {
+        "removals": "removals",
+        "experimental": "experimental"
+      }
+    },
+    {
+      "id": "210-slimmed",
+      "group": "removal",
+      "plans": [
+        "210"
+      ],
+      "label": "Slimmed product record: each removal with its evidence and effect",
+      "path": "docs/_evidence/memory-bench/210/slimmed/record.json",
+      "read": {
+        "productHash": "productHash",
+        "cachePin": "cacheStability.status"
+      }
+    },
+    {
+      "id": "210-dispositions",
+      "group": "disposition",
+      "plans": [
+        "210"
+      ],
+      "label": "Where each transferred row ended, and later gates' verdicts per feature",
+      "path": "docs/_evidence/memory-bench/210/dispositions.json",
+      "read": {
+        "rows": "rows"
+      }
+    },
+    {
+      "id": "P-baseline",
+      "group": "baseline",
+      "plans": [
+        "216",
+        "219.2"
+      ],
+      "label": "What the baseline P is",
+      "path": "docs/_evidence/memory-bench/memory-model/baselines.json",
+      "read": {
+        "productHash": "P.productHash",
+        "mode": "P.mode",
+        "pinnedTo": "P.repin.pinnedTo"
+      }
+    },
+    {
+      "id": "M-1",
+      "group": "gate",
+      "plans": [
+        "217"
+      ],
+      "label": "Gate M-1: short-term memory",
+      "path": "docs/_evidence/memory-bench/memory-model/M-1/verdicts.json",
+      "gate": "M-1",
+      "verdicts": true
+    },
+    {
+      "id": "M-2",
+      "group": "gate",
+      "plans": [
+        "218",
+        "218.4"
+      ],
+      "label": "Gate M-2 (working memory): dropped",
+      "path": "scripts/memory-bench/memory-model-criteria.json",
+      "gate": "M-2",
+      "read": {
+        "disposition": "gates.M-2.disposition"
+      }
+    },
+    {
+      "id": "M-3",
+      "group": "gate",
+      "plans": [
+        "219"
+      ],
+      "label": "Gate M-3: Rehearsal",
+      "path": "docs/_evidence/memory-bench/memory-model/M-3/verdicts.json",
+      "gate": "M-3",
+      "verdicts": true
+    },
+    {
+      "id": "M-T",
+      "group": "gate",
+      "plans": [
+        "219.1"
+      ],
+      "label": "Gate M-T: retrieval. It has no verdicts file; its verdicts are the later-gate rows",
+      "path": "docs/_evidence/memory-bench/memory-model/M-T/evidence.json",
+      "gate": "M-T",
+      "read": {
+        "revisions": "sources",
+        "deferredTo": "deferred.to"
+      }
+    },
+    {
+      "id": "M-T-deferred",
+      "group": "gate",
+      "plans": [
+        "223"
+      ],
+      "label": "Gate M-T's deferred agent-work rows (plan 223 Task 0.5)",
+      "path": "docs/_evidence/memory-bench/223/deferred-mt/evidence.json",
+      "gate": "M-T",
+      "read": {
+        "revision": "revision",
+        "complete": "complete"
+      }
+    },
+    {
+      "id": "M-D",
+      "group": "gate",
+      "plans": [
+        "219.3"
+      ],
+      "label": "Gate M-D (dense leg): dropped",
+      "path": "scripts/memory-bench/memory-model-criteria.json",
+      "gate": "M-D",
+      "read": {
+        "disposition": "gates.M-D.disposition"
+      }
+    },
+    {
+      "id": "M-4",
+      "group": "gate",
+      "plans": [
+        "220"
+      ],
+      "label": "Gate M-4: non-declarative memory, closed without the full run",
+      "path": "docs/_evidence/memory-bench/memory-model/M-4/verdicts.json",
+      "gate": "M-4",
+      "verdicts": true
+    },
+    {
+      "id": "M-4.1",
+      "group": "gate",
+      "plans": [
+        "220.1"
+      ],
+      "label": "Gate M-4.1: non-declarative capabilities, one at a time",
+      "path": "docs/_evidence/memory-bench/memory-model/M-4.1/verdicts.json",
+      "gate": "M-4.1",
+      "verdicts": true
+    },
+    {
+      "id": "M-5",
+      "group": "gate",
+      "plans": [
+        "221"
+      ],
+      "label": "Gate M-5: Sleep",
+      "path": "docs/_evidence/memory-bench/memory-model/M-5/verdicts.json",
+      "gate": "M-5",
+      "verdicts": true
+    },
+    {
+      "id": "M-5-rerun",
+      "group": "gate",
+      "plans": [
+        "221"
+      ],
+      "label": "Gate M-5: first re-run",
+      "path": "docs/_evidence/memory-bench/memory-model/M-5/verdicts-rerun.json",
+      "gate": "M-5",
+      "verdicts": true
+    },
+    {
+      "id": "M-5-rerun2",
+      "group": "gate",
+      "plans": [
+        "221"
+      ],
+      "label": "Gate M-5: second re-run",
+      "path": "docs/_evidence/memory-bench/memory-model/M-5/verdicts-rerun2.json",
+      "gate": "M-5",
+      "verdicts": true
+    },
+    {
+      "id": "M-5-sleep-long",
+      "group": "gate",
+      "plans": [
+        "223"
+      ],
+      "label": "Long-lived Sleep (plan 223 Task 0.6), read beside gate M-5",
+      "path": "docs/_evidence/memory-bench/223/sleep-long/verdicts.json",
+      "gate": "M-5",
+      "verdicts": true
+    },
+    {
+      "id": "K-1",
+      "group": "gate",
+      "plans": [
+        "222"
+      ],
+      "label": "Gate K-1: the wiki, re-run",
+      "path": "docs/_evidence/memory-bench/222/screen-rerun/report.json",
+      "gate": "K-1",
+      "read": {
+        "outcomeClass": "outcomeClass",
+        "productHash": "productHash"
+      },
+      "rows": "rows"
+    },
+    {
+      "id": "long-session-rule",
+      "group": "rule",
+      "plans": [
+        "218.5"
+      ],
+      "label": "Long-session rule 1651acc7: held-out claims report",
+      "path": "docs/_evidence/memory-bench/218.5/session-bench-long-heldout.json",
+      "read": {
+        "ruleHash": "ruleHash"
+      }
+    },
+    {
+      "id": "long-session-gate",
+      "group": "rule",
+      "plans": [
+        "218.5"
+      ],
+      "label": "Long-session owner gate: working memory dropped, eviction by relevance",
+      "path": "docs/_evidence/memory-bench/218.5/gates/owner-gate-long.json",
+      "read": {
+        "verdict": "verdict"
+      }
+    },
+    {
+      "id": "223-0.5-product",
+      "group": "measured-product",
+      "plans": [
+        "223"
+      ],
+      "label": "Product measured by plan 223 Task 0.5",
+      "path": "docs/_evidence/memory-bench/223/deferred-mt/manifest.json",
+      "read": {
+        "productHash": "productHash",
+        "revision": "tree.revision"
+      }
+    },
+    {
+      "id": "223-0.6-product",
+      "group": "measured-product",
+      "plans": [
+        "223"
+      ],
+      "label": "Product measured by plan 223 Task 0.6: the revision plus product-fix.patch",
+      "path": "docs/_evidence/memory-bench/223/sleep-long/manifest.json",
+      "read": {
+        "productHash": "productHash",
+        "revision": "tree.revision"
+      }
+    },
+    {
+      "id": "223-0.6-repins",
+      "group": "change",
+      "plans": [
+        "223"
+      ],
+      "label": "Fixes made during the long Sleep run",
+      "path": "docs/_evidence/memory-bench/223/sleep-long/owner-gate.json",
+      "read": {
+        "repins": "repins"
+      }
+    },
+    {
+      "id": "216-change",
+      "group": "change",
+      "plans": [
+        "216"
+      ],
+      "label": "One memory-system package; the ontology moved to the wiki",
+      "path": "docs/_evidence/memory-bench/216/README.md"
+    },
+    {
+      "id": "217-change",
+      "group": "change",
+      "plans": [
+        "217"
+      ],
+      "label": "Short-term memory: scope-blind events, verbatim chunks, habituation",
+      "path": "docs/_evidence/memory-bench/217/README.md"
+    },
+    {
+      "id": "218.3-change",
+      "group": "change",
+      "plans": [
+        "218",
+        "218.1",
+        "218.3"
+      ],
+      "label": "Working memory (later dropped), the benchmark decision and Session-Bench",
+      "path": "docs/_evidence/memory-bench/218/README.md"
+    },
+    {
+      "id": "218.1-change-benchmarks",
+      "group": "change",
+      "plans": [
+        "218.1"
+      ],
+      "label": "The owner's benchmark decision",
+      "path": "docs/_evidence/memory-bench/memory-model/benchmark-decision-2026-11-12.json"
+    },
+    {
+      "id": "218.2-change",
+      "group": "change",
+      "plans": [
+        "218.2"
+      ],
+      "label": "Session-tier hardening for small workers",
+      "path": "docs/_evidence/memory-bench/218.2/README.md"
+    },
+    {
+      "id": "218.4-change",
+      "group": "change",
+      "plans": [
+        "218.4"
+      ],
+      "label": "Working memory removed",
+      "path": "docs/_evidence/memory-bench/218.4/README.md"
+    },
+    {
+      "id": "218.5-change",
+      "group": "change",
+      "plans": [
+        "218.5"
+      ],
+      "label": "Short-term memory recording fixes and the long-session bench",
+      "path": "docs/_evidence/memory-bench/218.5/README.md"
+    },
+    {
+      "id": "219-change",
+      "group": "change",
+      "plans": [
+        "219"
+      ],
+      "label": "Rehearsal and one recall surface",
+      "path": "docs/_evidence/memory-bench/219/README.md"
+    },
+    {
+      "id": "219.1-change",
+      "group": "change",
+      "plans": [
+        "219.1"
+      ],
+      "label": "One scorer, activation, cues, recall modes, metamemory",
+      "path": "docs/_evidence/memory-bench/219.1/README.md"
+    },
+    {
+      "id": "219.2-change",
+      "group": "change",
+      "plans": [
+        "219.2"
+      ],
+      "label": "Gate M-3 fixes",
+      "path": "docs/_evidence/memory-bench/219.2/README.md"
+    },
+    {
+      "id": "219.3-change",
+      "group": "change",
+      "plans": [
+        "219.3"
+      ],
+      "label": "Dense leg closed; store speed work kept",
+      "path": "docs/_evidence/memory-bench/219.3/README.md"
+    },
+    {
+      "id": "220-change",
+      "group": "change",
+      "plans": [
+        "220"
+      ],
+      "label": "Procedures, triggers, sensitization, priming",
+      "path": "docs/_evidence/memory-bench/220/README.md"
+    },
+    {
+      "id": "220.1-change",
+      "group": "change",
+      "plans": [
+        "220.1"
+      ],
+      "label": "Non-declarative capability fixes",
+      "path": "docs/_evidence/memory-bench/220.1/README.md"
+    },
+    {
+      "id": "221-change",
+      "group": "change",
+      "plans": [
+        "221"
+      ],
+      "label": "Sleep and its fixes",
+      "path": "docs/_evidence/memory-bench/221/README.md"
+    },
+    {
+      "id": "222-change",
+      "group": "change",
+      "plans": [
+        "222"
+      ],
+      "label": "Wiki outside memory",
+      "path": "docs/_evidence/memory-bench/222/README.md"
+    },
+    {
+      "id": "223.1-change",
+      "group": "change",
+      "plans": [
+        "223.1"
+      ],
+      "label": "Sleep packs the store; forget erases text",
+      "path": "docs/_evidence/memory-bench/223.1/implementation.md"
+    },
+    {
+      "id": "223.1-check",
+      "group": "change",
+      "plans": [
+        "223.1"
+      ],
+      "label": "Pack's product check",
+      "path": "docs/_evidence/memory-bench/223.1/product.json",
+      "read": {
+        "result": "summary.result"
+      }
+    }
+  ]
+}

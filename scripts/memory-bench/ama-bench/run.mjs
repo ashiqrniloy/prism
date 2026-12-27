@@ -45,7 +45,7 @@ import {
 import { tokens } from "../injection-log.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
-import { estimatedUsage, liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
+import { estimatedUsage, isRetryableJudgeFailure, liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
 import {
   BASELINE_ARM_IDS,
   baselineArmConfigHash,
@@ -323,9 +323,32 @@ export function partitionEpisodeIds(draw, partition, only) {
 /* Faults                                                                                                            */
 
 class AmaRunFault extends Error {
-  constructor(message) {
+  /** `runError` is the run's own error, for the retry decision only; a report keeps the name and the message. */
+  constructor(message, runError) {
     super(message);
     this.name = "AmaBenchRunFault";
+    this.runError = runError;
+  }
+}
+
+/** Waits between the three tries of a judge call, and of one question's answer run. */
+export const AMA_RETRY_DELAYS_MS = Object.freeze([5_000, 20_000]);
+/**
+ * Runs `work` again when its run failed on a transient provider fault (an overload, a 5xx, a dropped stream), by the bench
+ * judges' own rule (`isRetryableJudgeFailure`); a usage limit, a ceiling and any other fault pass through at once. In the
+ * A-dev smoke one `server_is_overloaded` from one judge threw away a whole paid episode.
+ */
+async function retryTransient(work, { delaysMs = AMA_RETRY_DELAYS_MS, account }) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof AmaRunFault) || !error.runError || attempt >= delaysMs.length) throw error;
+      const { runError } = error;
+      if (!isRetryableJudgeFailure(new Error(`MemoryBenchJudgeError:${runError.code ?? "failed"}`, { cause: runError }))) throw error;
+      await new Promise((done) => setTimeout(done, delaysMs[attempt]));
+      await account?.();
+    }
   }
 }
 
@@ -334,7 +357,10 @@ export function checkRun(result, where, quota) {
   const text = `${result?.error?.message ?? ""} ${result?.error?.code ?? ""}`;
   if (quota?.hit || isQuotaText(text)) throw new QuotaExhausted();
   if (result?.status !== "completed")
-    throw new AmaRunFault(`${where}: run ${result?.status ?? "missing"} (${result?.error?.code ?? result?.stopReason ?? "no code"})`);
+    throw new AmaRunFault(
+      `${where}: run ${result?.status ?? "missing"} (${result?.error?.code ?? result?.stopReason ?? "no code"})`,
+      result?.error,
+    );
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -834,7 +860,9 @@ export async function runAmaJob({
   account,
   shareIngest,
   ingestFrom,
+  retryDelaysMs = AMA_RETRY_DELAYS_MS,
 }) {
+  const retry = (work) => retryTransient(work, { delaysMs: retryDelaysMs, account });
   if (shareIngest && ingestFrom) throw new Error("AmaBenchArguments: --share-ingest and --ingest-from are exclusive");
   if (judges.length !== 2) throw new Error("AmaBenchArguments: two judges are required");
   const panel = await openJudges(judges);
@@ -865,15 +893,9 @@ export async function runAmaJob({
         const questions = [];
         for (const qa of episode.qa_pairs ?? []) {
           await account?.();
-          const { predicted, answerTokens, toolResults, ...diagnostics } = await answerQuestion({
-            episode,
-            qa,
-            config,
-            routes,
-            dir,
-            snapshot,
-            quota,
-          });
+          const { predicted, answerTokens, toolResults, ...diagnostics } = await retry(() =>
+            answerQuestion({ episode, qa, config, routes, dir, snapshot, quota }),
+          );
           const prompt = amaJudgePrompt({
             question: qa.question,
             answer: qa.answer,
@@ -885,7 +907,7 @@ export async function runAmaJob({
           const verdicts = [];
           for (const judge of panel) {
             await account?.();
-            const text = await judgeOnce({ judge, prompt, quota, where: `episode ${episodeId} judge ${judge.id}` });
+            const text = await retry(() => judgeOnce({ judge, prompt, quota, where: `episode ${episodeId} judge ${judge.id}` }));
             verdicts.push({ judge: judge.id, ...judgeScore(text, { predicted, answer: qa.answer }) });
           }
           questions.push({

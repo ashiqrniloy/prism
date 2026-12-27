@@ -40,7 +40,7 @@ const { createPostgresVectorStore } = await import("@arnilo/prism-memory-system/
 | Lexical analysis | `analyzeLexical`, `lexicalFields`, `stemLexical`, `lexicalCoverage`, `lexicalMatches`, `lexicalDice` | The one analyzer every store and lexical leg uses (see [Lexical retrieval](#lexical-retrieval-and-embedding-less-records)). Index, query, and coverage use the same terms. |
 | Lexical scoring | `scoreLexical`, `queryLexical`, `mergeLexicalStats`, `resolveLexicalFieldWeights`, `DEFAULT_LEXICAL_FIELD_WEIGHTS` | The one BM25F scorer: stores match and count, this ranks and reports confidence. |
 | Postgres (`./postgres`) | `createPostgresVectorStore`, `createPostgresMemoryStores`, `queryPostgres`, `buildMemoryDdl`, `buildVectorSearchDdl`, `qualifyTable`, `quoteIdentifier`, `backfillPostgresLexicalIndex`, `POSTGRES_LEXICAL_BACKFILL_BATCH` | The `pg`-backed vector and memory stores and DDL builders. `pg` loads only here. |
-| SQLite (`./sqlite`) | `createSqliteMemoryStores`, `buildSqliteMemoryDdl`, `SqliteMemoryStoresOptions`, `SqliteMemoryStores` | Durable vector memory using Bun SQLite, exact cosine, and an FTS5 match index over the three analyzed fields. Schema version 5. The driver loads only when constructing the stores. |
+| SQLite (`./sqlite`) | `createSqliteMemoryStores`, `buildSqliteMemoryDdl`, `SqliteMemoryStoresOptions`, `SqliteMemoryStores` | Durable vector memory using Bun SQLite, exact cosine, and an FTS5 match index over the three analyzed fields. Schema version 8. The driver loads only when constructing the stores. |
 | Markdown (`./fabric`) | `createMarkdownMemoryStores`, `CreateMarkdownMemoryStoresOptions`, `MarkdownIndexWrite`, `MarkdownMemoryStores`, `MarkdownReconcileReport` | OKF v0.2 markdown files as the canonical store with a derived, rebuildable SQLite index. Notes are human-readable and greppable under `<tenant>/<resource>/<kind-dir>/` (`facts`, `preferences`, `procedures`, `episodes`); control state lives in `.state.json`; `reconcile()`/`rebuild()` re-derive the index, and `updateResourceFile()` writes a resource-level file such as `project.md` under the store lock. |
 | Lineage and deletion | `stampLineage`, `recordBlocked`, `listInvalidatedIds`, `revokedIdsAbsent`, `createDeletionPropagator` | Append-only invalidation records, layer ordering, and the deletion propagator over `DeletionPropagationHandler`s. |
 | Repointing | `repointSource`, `applySourceRenames` | Move or rename an indexed source without re-embedding. |
@@ -133,7 +133,7 @@ but still applies the ACL, invalidation and generation filters. A hidden record 
 until `topK` visible records are held and the next score is lower, so the result equals the full read's, ties
 included. Every bundled store implements it:
 
-- SQLite and the markdown index select the id and the three fields and read no record JSON.
+- SQLite and the markdown index select the id and the three fields and parse no record JSON, except once for a packed note.
 - Postgres keeps every predicate in SQL and selects four columns.
 - The in-memory store skips building the hit.
 
@@ -143,7 +143,7 @@ measured gain is in `docs/performance.md`.
 | Store | Match | Statistics |
 | --- | --- | --- |
 | In-memory | scans the scope's analyzed fields (cached per record) | computed directly |
-| SQLite and the markdown index | FTS5 (`tokenize='ascii'`) over `lex_text`, `lex_keys`, `lex_cues`, matching stored terms exactly | per-term counts over the exact scope, cached per scope until a write (own, or another connection's `PRAGMA data_version`) |
+| SQLite and the markdown index | contentless FTS5 (`tokenize='ascii'`) over `lex_text`, `lex_keys`, `lex_cues`, matching stored terms exactly | per-term counts over the exact scope, cached per scope until a write (own, or another connection's `PRAGMA data_version`) |
 | Postgres | `lex_terms && $terms` over a GIN-indexed `TEXT[]` of the distinct analyzed terms, beside `lex_body`, `lex_keys`, `lex_cues` | one indexed count per term, cached per scope until this store writes |
 
 Every store declares `lexicalModes: ["fts", "bm25"]`.
@@ -222,6 +222,121 @@ Opening a version 2, 3 or 4 file migrates it in one transaction: it adds `lex_cu
 every row, and rebuilds the FTS5 table. A newer version fails with `MemoryValidationError`. The caller controls path containment; this library does
 not enforce a filesystem root.
 
+Schema version 8 (plan 223.1 Tasks 3 and 4) stores each thing once:
+
+- the note text has no column of its own, and the record leaves out what its row holds already: the id, the scope, an
+  empty embedding, and `metadata.generated.sourceEntryIds` when `metadata.fabric.sourceEntryIds` is the same list;
+- association edges are pairs of numbers over one table of names, and a name goes with its last edge;
+- the FTS5 table (`content=''`, `contentless_delete=1`, `detail=none`) keeps no copy of the analyzed fields and no
+  positions, because it only answers which notes hold a term. It needs SQLite 3.43 or later, which Bun brings on Linux
+  and Windows; on macOS Bun may load the system's library.
+
+The store puts all of it back on every read, so records are as they were written. The layout is not an interface: read
+notes through the store, not by SQL. `record.$.metadata` is plain JSON in every row; `$.text` is absent from a packed one
+(below). The table declares its integer key, `row_key`, and the indexes point at it, because SQLite may renumber
+undeclared row ids on `VACUUM`. Opening a version 2-7 file writes every note again in the open transaction, so an
+interrupted migration leaves the old file as it was, and then gives the freed pages back. The first open of a file is therefore slower, once. No process with an
+older version of this package can use the file afterwards. When another connection holds the file for more than 5 s, an
+open fails with an error that says so, and the markdown store keeps its index instead of rebuilding it.
+
+`vectorStore.compact(scope)` packs the scope's notes (every thread of the resource when `threadId` is left out) and
+returns `{ packed, bytesBefore, bytesAfter }`. It loses nothing: every read, search, score, page and export answers the
+same after it, and neither a sequence nor the `changes` counter moves. What it does and costs:
+
+- A note's text is deflated against a dictionary of up to 12,000 characters of its thread's latest texts, and its
+  analyzed fields are dropped; the full-text index keeps the terms. The fields are worked out again when a search matches
+  the note, and remembered, up to 16 million characters per open store. So the first searches after an open are slower by
+  roughly 0.05-0.1 ms per matching note, and later ones by the few texts they return. A search that matches more text
+  than is remembered works the fields out every time.
+- A note written again, for any reason, is stored plain. The next call packs only the plain notes. The write that packs
+  is up to 256 notes long; other work of the process runs in between, and an aborted `signal` stops there. Notes packed
+  so far stay packed and the call returns what it did.
+- The dictionary holds note text. Deleting or rewriting a note whose text is in it builds the dictionary again and packs
+  its notes again in the same transaction, up to about 4,300 of them (a few hundred milliseconds); any other delete costs
+  what it did. A dictionary never holds text of another thread. A text longer than 12,000 characters is packed without
+  one, so that work stays bounded.
+- Packing is not encryption. A forgotten text leaves the file, its packed copy and the dictionary with it
+  ([Forgotten text](#forgotten-text)).
+- A packed text carries a checksum. A damaged one, or one whose dictionary is missing or not its own, fails with
+  `MemoryValidationError` code `packed_text_corrupt`, naming the note, in every read that needs the text. The note can
+  still be deleted or written again, and `compact` packs the others without a damaged dictionary. Through `createMemory`,
+  `forget`, `correct` and `applyRetention` work on it and on every other note of its thread; `setConsent` works on the
+  others. `getByThread` and `listByThread` take `text: false` for a caller that reads no text: a store may then answer `""`.
+- The file itself gets smaller at the next `reclaimSpace()`.
+
+The markdown store packs only its derived index. The in-memory and Postgres stores have no `compact`; Postgres compresses
+long values itself.
+
+`vectorStore.reclaimSpace()` gives the space deleted and packed notes held back to the disk and returns `{ freedBytes }`. SQLite
+keeps those pages for later writes otherwise, so deleting notes alone never makes the file smaller. It merges the
+full-text index, which holds a deleted note's terms until then, and runs `VACUUM`. In WAL mode it also checkpoints the
+log; if a reader holds the log, the file shrinks at the next checkpoint instead. `VACUUM` rewrites the whole file: call
+it from upkeep, not after each delete. It blocks the process while it runs and needs free disk space of up to twice
+the file's size. It does nothing and returns 0 when less than a fifth of the
+pages are free and packing has saved less than a twentieth of the file since the last rewrite (packing leaves its room
+inside pages that stay in use, so the store counts it apart) and no forgotten text waits to be erased (below), when another connection is reading or writing (it does not wait), or when the disk is too full for the
+copy. The markdown store reclaims its derived index the same way. The Postgres store leaves this to autovacuum and,
+like the in-memory store, has no such method.
+
+### Forgotten text
+
+**Forget erases the note from the live database file; it does not reach backups, snapshots, exports, the session
+transcript or old disk blocks.** This holds for the SQLite store and for the markdown store's files and index. It is not
+encryption or a secure wipe of the disk: a file system or an SSD may keep the blocks that were written over.
+
+**Postgres is not covered.** A deleted row stays in the table's files as a dead row until `VACUUM` has run, and also in
+the write-ahead log, on replicas and in base backups. Those are the database administrator's to manage.
+
+What is erased: the note's text in every form the store keeps it (the record, the analyzed search fields, the packed
+copy, the dictionary its text was in, its words in the search index), its metadata, and the names (people, things) that
+only this note used. What stays: the note's id, scope, date and reason in the deletion record, and any other note
+that says the same.
+
+| Action | The text |
+| --- | --- |
+| `forget`, `applyRetention`, the store's `delete` | erased before the call returns |
+| `correct` | the old text and its words are erased before the call returns; tags, keywords and cues stay as they are |
+| Any other write that replaces a note's text (`upsert`) | the old text is overwritten; its words can stay in the search index, and a copy in an unused part of a page, until the next `reclaimSpace()`. In a file over 64 MiB that copy can stay until the first `reclaimSpace()` after a forget |
+| `setConsent({ visible: false })`, a legal hold, `createDeletionPropagator` | kept: these hide a note and can be undone. Call `forget` to erase it |
+
+How it works, and what it costs:
+
+- Every connection sets `PRAGMA secure_delete=ON`, so SQLite writes zeros over what it deletes.
+- A deletion merges the full-text index once per call, in its own transaction. A batch of any size pays once. A caller
+  that deletes in several calls passes `erase: "later"` to all but the last (`VectorWriteOptions`); `forget` does.
+- `secure_delete` misses one case: when SQLite moves rows between pages it can leave a copy in the unused part of a page.
+  So after the commit the store reads through the file, and rewrites it (`VACUUM`) when it finds such a copy. In a test
+  with many changing notes about one forget in thirteen needed that; when every note names many people or things no other
+  note does, most can.
+- In WAL mode the store then empties the log into the file.
+- Measured 2026-12-26 on a busy machine (Bun 1.4.5, Linux x64), median of 40 deletes on a memory disk, with this work
+  against without it: 7 ms against 1 ms at 300 notes (0.7 MB), 176 ms against 66 ms at 10,000 notes (19 MB). On an SSD at
+  300 notes it was 49 ms against 15 ms. A forget that also rewrites the file adds about 0.1 s per 20 MB. The merge leaves
+  some free pages, which later writes use: over 200 forgets at 10,000 notes the file grew once, by about 5%, and then
+  stayed that size. An ordinary write pays one small read.
+- A file over 64 MiB is not read through or rewritten at once, because that would block the process too long and take as
+  much memory. The deleted rows, dictionary and words are gone at once there too, but a possible copy in an unused part
+  of a page goes only at the next `reclaimSpace()`, which then rewrites the file. Sleep's `pack` job calls it; a host
+  without Sleep should call it from its own upkeep.
+- In WAL mode another connection that is reading delays the erasing and not the forget: the note is gone from every
+  read, and the file keeps a mark that the next write, open, `close()` or `reclaimSpace()` acts on. A step waits for
+  the other connection for at most about 50 ms, so each write in that time can take that much longer. A disk with no
+  room for the rewrite does the same, and each write then tries the rewrite again.
+- In the default journal mode SQLite lets nobody write while another connection is inside a read transaction, and in
+  either mode only one connection writes at a time. A forget waits 5 seconds for it, like every write, and then fails
+  with `SQLITE_BUSY`; nothing is deleted, so call it again. It also fails, with `SQLITE_FULL`, on a disk with no room
+  at all.
+
+A file written before this version can hold text forgotten long ago, so it is rewritten once. A version 2-7 file is
+rewritten in the open that migrates it, whatever its size: that open writes every note again anyway. A version 8 file
+that was never cleaned is rewritten on open up to 64 MiB, and at the next `reclaimSpace()` above that. If the file is busy or the disk
+full, the store opens as usual and does it later. The rewrite needs free disk space of up to twice the file's size.
+
+In the markdown store a forget deletes the note's file, rewrites `index.md` and the file map at once (also with
+`indexWrite.coalesceMs`), and erases the note from the derived index as above. `log.md` keeps the id and no text. A
+temporary copy a crash left behind is deleted at the next open. `rules.md` is written again when the rules block is next
+built. If you keep the directory in git, its history keeps the old files.
+
 ## Postgres lexical index
 
 The Postgres store indexes the same analyzed fields as every other store (plan 219.1 Task 3): `lex_body`,
@@ -282,13 +397,13 @@ edit to `log.md` made outside the store is kept. `indexWrite: { coalesceMs }` (d
 `index.md` write: a write first creates `<root>/.index.pending`, and the file is then written at most once per
 interval, on `flush()`, on `close()`, and on `reconcile()`/`rebuild()`, which also remove the marker. The store keeps
 its `.lock` until the deferred write, so no other process writes in between; `coalesceMs` must be below `lock.staleMs`,
-and another writer can wait up to `coalesceMs`. The trade: a reader of `index.md` may see it up to `coalesceMs` behind.
+and another writer can wait up to `coalesceMs`. A delete or a correction writes `index.md` at once. The trade: a reader of `index.md` may see it up to `coalesceMs` behind.
 A crash leaves the marker, and the next open writes the index from the derived map. The bytes are the same in both
 modes; notes, `log.md` and the derived index are written as before. The derived path → entry map is `<root>/.index-files.json` (a
 snapshot) plus `<root>/.index-files.journal.jsonl`, to which each write appends only the entries it changed. Open
 replays the journal onto the snapshot; reconcile, rebuild, a journal longer than the map, and a write that removes an
 entry (so a deleted note's title and description do not stay behind) fold it back into the snapshot; an edit appends. A torn, unparsable or newer-version journal is never trusted: the map is dropped and the open rebuilds the
-index from files. Open creates (or migrates to) the schema-v3 index and reconciles in bounded batches; a missing or
+index from files. Open creates (or migrates to) the index in the current SQLite schema and reconciles in bounded batches; a missing or
 corrupt index is rebuilt from files plus `.state.json`. The two map files are derived, like the index, and are never
 exported.
 

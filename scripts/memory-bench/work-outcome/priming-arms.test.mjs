@@ -37,7 +37,8 @@ test("m41_arms_resolve_unchanged_after_scope_default", () => {
   // Plan 220.1 Task 12.2: scope pre-activation went off by default after gate M-4.1 (row N5). Every arm keeps the value
   // it was measured with: on (400 tokens) unless the arm turned it off.
   const routes = { worker: "mock/w", rehearsal: "mock/r" };
-  const off = new Set(["RT-scoped", "full-r-scoped"]);
+  // Gate A-dev's arms (plan 223 Task 1) run the preset as it ships, scope off.
+  const off = new Set(["RT-scoped", "full-r-scoped", "agent", "agent-sleep"]);
   for (const [arm, config] of Object.entries(M3_WORK_ARMS)) {
     if (!config.ltm) continue;
     const scope = resolveMemoryFabricConfig(m3SystemConfig(arm, routes).ltm).delivery.priming.scope;
@@ -48,4 +49,16 @@ test("m41_arms_resolve_unchanged_after_scope_default", () => {
   const all = resolveMemoryFabricConfig(m3SystemConfig("+all-41", routes).ltm).delivery.priming;
   assert.equal(all.rules.capture, "confirm");
   assert.deepEqual(all.inject, { query: "task", kinds: ["exchange"] });
+});
+
+test("start_reminder_arms_set_it_and_full_follows_the_product", () => {
+  const routes = { worker: "mock/w", rehearsal: "mock/r" };
+  const start = (arm) => resolveMemoryFabricConfig(m3SystemConfig(arm, routes).ltm).triggers.startPairings;
+  assert.equal(start("full-start"), 2);
+  assert.equal(start("full-nostart"), false);
+  assert.equal(start("full"), false, "off by default since 2026-12-26");
+  // The two arms differ in nothing else.
+  const rest = (arm) => ({ ...M3_WORK_ARMS[arm], ltm: { ...M3_WORK_ARMS[arm].ltm, triggers: true } });
+  assert.deepEqual(rest("full-start"), M3_WORK_ARMS.full);
+  assert.deepEqual(rest("full-nostart"), M3_WORK_ARMS.full);
 });

@@ -42,7 +42,8 @@ export interface MemoryCompactionConfig {
   readonly maxChunks?: number;
   /**
    * The largest share of the model's input cap the kept tail may take, so a compacted request fits (plan 240 Task 5).
-   * Past it the oldest kept entries are summarized instead. `1` lets the tail take the whole cap. Default 0.4.
+   * Past it the oldest kept entries are summarized instead. `1` lets the tail take the whole cap. Default 0.4, and at the
+   * default a tool round the model has not read yet may take 60%.
    */
   readonly maxKeptShare?: number;
   /**

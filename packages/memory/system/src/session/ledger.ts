@@ -82,6 +82,8 @@ export interface ObservationalMemoryLedger {
   readonly eventCoverage?: string;
   /** Sessions linked to this one, in first-link order, each as its latest link record says (plan 260.2). */
   readonly links?: readonly MemorySessionLink[];
+  /** Linked entry and event ids the memory trust scan refused, with the scan's class. Absent when there are none. */
+  readonly refusedSources?: Readonly<Record<string, string>>;
   /** Host events recorded into this session, in ledger order, one per id (plan 260.2). */
   readonly events?: readonly MemoryRecordedEvent[];
 }
@@ -134,6 +136,7 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
   const noteDecisions: Record<string, RehearsalNoteDecision> = {};
   const sourceCoverage: Record<string, string> = {};
   let eventCoverage: string | undefined;
+  const refusedSources: Record<string, string> = {};
   const links = new Map<string, MemorySessionLink>();
   const events = new Map<string, MemoryRecordedEvent>();
   const addObservation = (observation: unknown): void => {
@@ -211,6 +214,7 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
         if (source.kind === "session") sourceCoverage[source.sessionId] = data.coversUpToId;
         else eventCoverage = data.coversUpToId;
       }
+      Object.assign(refusedSources, data.refusedSources);
     } else if (isSessionLinkRecordedData(data)) {
       const { type: _type, ...link } = data;
       // Re-linking keeps the session's first-link position and takes the latest label and state.
@@ -249,6 +253,7 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     latestDropCoverageId,
     ...(Object.keys(sourceCoverage).length ? { sourceCoverage } : {}),
     ...(eventCoverage === undefined ? {} : { eventCoverage }),
+    ...(Object.keys(refusedSources).length ? { refusedSources } : {}),
     ...(links.size ? { links: [...links.values()] } : {}),
     ...(events.size ? { events: [...events.values()] } : {}),
   };

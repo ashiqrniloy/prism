@@ -151,6 +151,16 @@
       "date": "2026-12-16",
       "decision": "N2 (sensitization: test run after the next edit) pairs persona means instead of sessions: per persona, the mean of testAfterEdit over the sessions where a test-after-edit window opened, in each arm; personas with a window in both arms pair, clustered by persona. Metric, arms, test kind and threshold unchanged",
       "reason": "Owner, 2026-12-16 (plan 220.1 Task 12): \"N2 reading do at persona level.\" Gate M-4.1 run 1 opened a test-after-edit window in 15 sessions per arm, almost never the same session in both arms (+triggers against +triggers-nosens: 1 session pair), so the session-paired reading could not measure the row."
+    },
+    "sleepShrinksStore": {
+      "date": "2026-12-26",
+      "decision": "Sleep is accepted on what it saves, not on accuracy. Z3's store bytes: at least 10% fewer used bytes than no-Sleep on the recurring and the W1-W4 stores, and not more on the scale stores, both stores in the same layout after a rewrite, on each registered half; the layout's own saving is reported apart and never credited to Sleep. Z3's retrieval stays non-inferior at 2 points. New row Z5: the tool's answers and the exported records of the packed store are identical to the same store unpacked. Z1 and Z2 are reported and no longer decide a gate. Gate M-5 stays closed on the rows it ran on (gates.M-5.asRun): its Z3 miss stands and no past result is scored again",
+      "reason": "Owner, 2026-12-26 (plan 223.1): \"It is actually fine that sleep does not increase accuracy. What it should be doing is consolidating already existing STM and LTM records and decrease memory storage while not decreasing the capability of memory stored.\" The floor is the owner's answer D4 the same day (docs/_evidence/memory-bench/223.1/design.md): at least 10% smaller. Folding notes failed that floor offline; lossless packing met it as a prototype (design-2.md, offline.md), and a lossless store must answer identically, which is row Z5. Amended before any size or answer of the built product was read (plan 223.1 Task 8)."
+    },
+    "sleepNoDropAtGateA": {
+      "date": "2026-12-26",
+      "decision": "At gate A, Z1 decides again, as a no-regression test: every named metric is non-inferior against no-sleep (statistics.nonInferiorPoints, on every answer model); a gain is not required. A metric, answer model or suite that was not measured leaves the row missing, never a pass, and a metric whose interval is too wide to exclude a loss beyond the margin is a miss, as for every non-inferiority row. scope.awaitingSuite still holds. Gate M-5 still reports Z1 without deciding on it, its closed verdict does not move, and Z2 stays reported only",
+      "reason": "Owner, 2026-12-26 (plan 223.1): asked whether a fall in Z1 should block gate A again after sleepShrinksStore made the row reported only everywhere, the owner took the recommendation: a drop blocks, a gain is not required. sleepShrinksStore waived the accuracy gain, not the condition that Sleep must not decrease what the memory can do. Amended before gate A read anything."
     }
   },
   "pins": {
@@ -189,6 +199,7 @@
     "nonInferior": "paired improvement: CI lower bound >= -nonInferiorPoints on every answer model",
     "pooledGainNoAbilityBelow": "pooled paired improvement is a gain and every ability's point estimate is >= -points",
     "anyGainNoneRegress": "at least one named metric is a gain and every named metric is non-inferior",
+    "noneRegress": "every named metric is non-inferior; no gain is needed (a metric that regresses is a miss even when another is missing)",
     "exact": "the measured value equals `value` exactly",
     "atMost": "the measured value is <= `value`",
     "atLeast": "the measured value is >= `value`",
@@ -258,9 +269,24 @@
     "M-D": { "plan": "219.3", "component": "Dense leg", "record": "docs/_evidence/memory-bench/219.3/gates/owner-gate-md.json", "rows": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "offline": true, "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed" },
     "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4", "D8"] },
     "M-4.1": { "plan": "220.1", "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json", "rows": ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "N11", "N12"], "design": "docs/_evidence/memory-bench/220.1/harness-design.md", "prechecks": ["activation", "headroom"] },
-    "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4", "D9"] },
+    "M-5": {
+      "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4", "Z5", "D9"],
+      "asRun": {
+        "criteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02", "gateRows": ["Z1", "Z2", "Z3", "Z4", "D9"],
+        "rows": {
+          "Z1": { "gate": "M-5", "component": "Sleep", "metric": "cross-session W1-W4 and multi-session QA over a multi-session lifecycle", "unit": "points", "direction": "higher", "arms": { "candidate": "full", "vs": ["no-sleep"] }, "scope": { "live": ["work-outcome", "recurring-failure", "multi-session-lifecycle"], "awaitingSuite": { "for": "multi-session-qa: MemoryArena or STATE-Bench, when adopted", "decision": "qaSuitesRemoved" } }, "tests": [{ "id": "cross-session", "vs": "no-sleep", "kind": "anyGainNoneRegress", "metrics": ["W1", "W2", "W3", "W4", "multi-session-qa"] }] },
+          "Z2": { "gate": "M-5", "component": "Sleep", "metric": "semanticization precision (claim support of semantic notes Sleep writes)", "unit": "share", "direction": "higher", "arms": { "candidate": "full" }, "scope": { "panel": "the calibrated claim-support panel" }, "tests": [{ "id": "supported", "kind": "atLeast", "value": 0.9, "requiresPanelCalibrated": true }] },
+          "Z3": { "gate": "M-5", "component": "Sleep", "metric": "month-12 growth: retrieval quality and store bytes", "unit": "points", "direction": "higher retrieval, fewer bytes", "arms": { "candidate": "full", "vs": ["no-sleep"] }, "scope": { "offline": ["growth-simulation"] }, "tests": [{ "id": "retrieval", "metric": "retrieval", "vs": "no-sleep", "kind": "nonInferior" }, { "id": "store-bytes", "metric": "storeBytes", "vs": "no-sleep", "kind": "nonInferior" }] }
+        }
+      }
+    },
     "K-1": { "plan": 222, "component": "Wiki", "criteria": "three-tier-criteria.json", "record": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", "rows": ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8"], "report": "acceptance-report.mjs --plan 208 --gate K-1" },
-    "A": { "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1", "D10"] },
+    "A": {
+      "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1", "D10"],
+      "readings": {
+        "Z1": { "decision": "sleepNoDropAtGateA", "tests": [{ "id": "cross-session", "vs": "no-sleep", "kind": "noneRegress", "metrics": ["W1", "W2", "W3", "W4", "multi-session-qa"] }] }
+      }
+    },
     "rule": "Each gate starts only on the owner's word, recorded in the gate's record (gates.<gate>.record) before the first job. A miss is reported as a miss and goes to the owner with per-row evidence; one fix round on development partitions is allowed, with its own amended gate."
   },
   "qaRows": ["R5", "R6", "T7", "L4", "Z1"],
@@ -615,6 +641,7 @@
       "tests": [{ "id": "qa", "vs": "RT", "kind": "nonInferior" }]
     },
     "Z1": {
+      "required": false, "requiredDecision": "sleepShrinksStore",
       "gate": "M-5", "component": "Sleep",
       "metric": "cross-session W1-W4 and multi-session QA over a multi-session lifecycle", "unit": "points", "direction": "higher",
       "arms": { "candidate": "full", "vs": ["no-sleep"] },
@@ -622,6 +649,7 @@
       "tests": [{ "id": "cross-session", "vs": "no-sleep", "kind": "anyGainNoneRegress", "metrics": ["W1", "W2", "W3", "W4", "multi-session-qa"] }]
     },
     "Z2": {
+      "required": false, "requiredDecision": "sleepShrinksStore",
       "gate": "M-5", "component": "Sleep",
       "metric": "semanticization precision (claim support of semantic notes Sleep writes)", "unit": "share", "direction": "higher",
       "arms": { "candidate": "full" },
@@ -630,12 +658,14 @@
     },
     "Z3": {
       "gate": "M-5", "component": "Sleep",
-      "metric": "month-12 growth: retrieval quality and store bytes", "unit": "points", "direction": "higher retrieval, fewer bytes",
+      "metric": "store size and retrieval: used bytes saved against the paired no-Sleep store, and month-12 retrieval quality", "unit": "points / percent of no-sleep's used bytes", "direction": "higher retrieval, fewer bytes",
       "arms": { "candidate": "full", "vs": ["no-sleep"] },
-      "scope": { "offline": ["growth-simulation"] },
+      "scope": { "offline": ["growth-simulation", "paired-stores"] },
       "tests": [
         { "id": "retrieval", "metric": "retrieval", "vs": "no-sleep", "kind": "nonInferior" },
-        { "id": "store-bytes", "metric": "storeBytes", "vs": "no-sleep", "kind": "nonInferior" }
+        { "id": "store-bytes.recurring", "metric": "usedBytesSaved", "family": "recurring", "vs": "no-sleep", "kind": "atLeast", "value": 10, "measure": "used-bytes-same-layout" },
+        { "id": "store-bytes.w1-w4", "metric": "usedBytesSaved", "family": "w", "vs": "no-sleep", "kind": "atLeast", "value": 10, "measure": "used-bytes-same-layout" },
+        { "id": "store-bytes.scale", "metric": "usedBytesSaved", "family": "scale", "vs": "no-sleep", "kind": "atLeast", "value": 0, "measure": "used-bytes-same-layout" }
       ]
     },
     "Z4": {
@@ -646,6 +676,16 @@
       "tests": [
         { "id": "calls", "metric": "calls", "kind": "withinBudget" },
         { "id": "tokens", "metric": "tokens", "kind": "withinBudget" }
+      ]
+    },
+    "Z5": {
+      "gate": "M-5", "component": "Sleep",
+      "metric": "differences between a packed store and the same store unpacked: memory.recall answers, character for character, and exported records", "unit": "differences", "direction": "lower",
+      "arms": { "candidate": "full", "vs": ["full-unpacked"] },
+      "scope": { "offline": ["paired-stores"] },
+      "tests": [
+        { "id": "answers", "metric": "differingAnswers", "vs": "full-unpacked", "kind": "exact", "value": 0, "minCompared": 1 },
+        { "id": "records", "metric": "differingRecords", "vs": "full-unpacked", "kind": "exact", "value": 0, "minCompared": 1 }
       ]
     },
     "D1": {
@@ -1521,6 +1561,28 @@
       "decision": "m41PersonaPairedSensitization",
       "changesThresholds": false,
       "reason": "ownerDecisions.m41PersonaPairedSensitization: N2's test-after-edit test pairs persona means (pairBy persona) instead of sessions. No row metric, arm, threshold, test kind, comparator, partition or fixture changes; every other row unchanged"
+    },
+    {
+      "previousHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+      "date": "2026-12-26",
+      "plan": "223.1",
+      "task": 7,
+      "kind": "owner-decision",
+      "decision": "sleepShrinksStore",
+      "changesThresholds": true,
+      "changedRows": ["Z1", "Z2", "Z3", "Z5"],
+      "reason": "ownerDecisions.sleepShrinksStore: Z3's store-bytes test (non-inferior at 2 points) becomes three used-byte tests per store family (recurring and W1-W4 at least 10% saved, scale at least 0%), read in one layout; Z3's retrieval test unchanged; row Z5 (answers and records of the packed store identical to the unpacked one) added to gate M-5; Z1 and Z2 are reported, not required. gates.M-5.asRun keeps the rows the closed gate ran on, so its verdict does not move. No other row, arm, statistic, test kind, partition or fixture changes"
+    },
+    {
+      "previousHash": "e9c4fa00def96c695fc5221fe8219fa4f2858affda92d695e53d216823260e9d",
+      "date": "2026-12-26",
+      "plan": "223.1",
+      "task": 7,
+      "kind": "owner-decision",
+      "decision": "sleepNoDropAtGateA",
+      "changesThresholds": true,
+      "changedRows": ["Z1"],
+      "reason": "ownerDecisions.sleepNoDropAtGateA: gates.A.readings.Z1 makes Z1 decide gate A again, with the new test kind noneRegress (the no-regression half of anyGainNoneRegress, same statistic, margin, metrics and comparator). The row itself, gate M-5, its asRun rows and every other row, gate, arm, statistic, partition and fixture are unchanged"
     }
   ]
 }

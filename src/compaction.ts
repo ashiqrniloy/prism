@@ -62,8 +62,10 @@ export function resolveKeptStartIndex(entries: readonly SessionEntry[], rule: Ke
       index = i;
     }
   }
-  // Never split a tool result from its preceding assistant tool call.
-  while (index > 0 && index < entries.length && entries[index]?.message?.role === "tool") index -= 1;
+  // Never split a tool result from its preceding assistant tool call. A run's own entries (a suspension, a checkpoint)
+  // may sit between them, so the tail's first message decides.
+  if (entries.slice(index).find((entry) => entry.message)?.message?.role === "tool")
+    while (index > 0 && (!entries[index]?.message || entries[index]?.message?.role === "tool")) index -= 1;
   return index;
 }
 

@@ -74,6 +74,7 @@ import {
   deserializeGeneration,
   FileIndex,
   type IndexedFile,
+  isTemporaryFile,
   type ResourceState,
   readResourceState,
   serializeGeneration,
@@ -272,8 +273,10 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
   try {
     sqlite = await openIndex();
   } catch (error) {
-    if (force) throw error;
-    await rm(indexPath, { force: true });
+    // A cause means the index is only busy: removing it would leave the process that holds it writing to a deleted file.
+    if (force || (error as Error).cause !== undefined) throw error;
+    // Its journal and log go too: they can hold the text of notes, and belong to a file that is gone.
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) await rm(`${indexPath}${suffix}`, { force: true });
     sqlite = await openIndex();
     force = true;
   }
@@ -343,11 +346,14 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     return (state.threads[scope.threadId] ??= emptyThreadState());
   }
 
-  async function persistState(tenantId: string, resourceId: string): Promise<void> {
+  async function persistState(tenantId: string, resourceId: string, mark?: Readonly<Record<string, string>>): Promise<void> {
     const state = states.get(stateKey(tenantId, resourceId));
     if (!state) return;
     const abs = join(root, stateRelPath(tenantId, resourceId));
     await assertInsideRoot(root, abs);
+    // Another process may have set a mark since this store read them: the file wins, but for the one set now.
+    const marks = { ...state.marks, ...(await readResourceState(abs))?.marks, ...mark };
+    if (Object.keys(marks).length > 0) state.marks = marks;
     await writeResourceState(abs, state);
   }
 
@@ -637,6 +643,12 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       let processed = 0;
       for await (const rel of walkFiles(root)) {
         assertNotAborted(signal);
+        // Every such file is written under the lock this pass holds, so one found here was left by a crash. It is a copy
+        // of a note, the index or the file map that no later delete would find.
+        if (isTemporaryFile(rel)) {
+          await rm(join(root, rel), { force: true });
+          continue;
+        }
         if (!isNoteRelPath(rel)) continue;
         seen.add(rel);
         const abs = join(root, rel);
@@ -704,11 +716,11 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         }
       }
       if (!forceFull && report.complete) {
-        for (const [rel, entry] of [...fileMap.entries()]) {
-          if (seen.has(rel) || existsSync(join(root, rel))) continue;
+        const gone = [...fileMap.entries()].filter(([rel]) => !seen.has(rel) && !existsSync(join(root, rel)));
+        for (const [index, [rel, entry]] of gone.entries()) {
           await sqlite.vectorStore.delete(
             { tenantId: entry.scope.tenantId, resourceId: entry.scope.resourceId, ids: [entry.id] },
-            { signal },
+            { signal, erase: index === gone.length - 1 ? "now" : "later" },
           );
           fileMap.delete(rel);
           report.removed += 1;
@@ -749,9 +761,11 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
           await placeNoteFile(record, isArchived(record, blocked, Date.now()), logs, today);
         }
         await sqlite.vectorStore.upsert(records, opts);
-        await fileMap.flush();
+        // The map and `index.md` quote a note's first lines: a correction takes the old ones out of both.
+        const erase = opts.erase === "now";
+        await fileMap.flush({ compact: erase });
         await appendLog(logs);
-        await indexAfterWrite();
+        await (erase ? writeIndex() : indexAfterWrite());
       });
     },
     async query(query: VectorQuery) {
@@ -773,6 +787,14 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     async rebuildAssociations(options) {
       return sqlite.vectorStore.rebuildAssociations(options);
     },
+    // Only the derived index is packed; the files stay readable, and an index built again from them is plain.
+    async compact(scope, options) {
+      return sqlite.vectorStore.compact(scope, options);
+    },
+    // A deleted note's file is gone already; only the derived index keeps free pages.
+    async reclaimSpace(options) {
+      return sqlite.vectorStore.reclaimSpace(options);
+    },
     async delete(filter: VectorDeleteFilter, opts = {}) {
       assertNotAborted(opts.signal);
       return locked(async () => {
@@ -790,15 +812,16 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         const deleted = await sqlite.vectorStore.delete(filter, opts);
         await fileMap.flush();
         await appendLog(logs);
-        await indexAfterWrite();
+        // Not deferred: `index.md` quotes the first lines of the notes that are gone.
+        await (opts.erase === "later" ? indexAfterWrite() : writeIndex());
         return deleted;
       });
     },
     async getByIds(scope, ids, opts) {
       return sqlite.vectorStore.getByIds(scope, ids, opts);
     },
-    async getByThread(scope) {
-      return sqlite.vectorStore.getByThread(scope);
+    async getByThread(scope, opts) {
+      return sqlite.vectorStore.getByThread(scope, opts);
     },
     async listByThread(query) {
       return sqlite.vectorStore.listByThread(query);
@@ -899,10 +922,8 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         const [tenantId, resourceId, name] = scopeMarkArgs(key);
         const text = encodeScopeMark(value);
         await locked(async () => {
-          const state = resourceState(tenantId, resourceId);
-          const onDisk = await readResourceState(join(root, stateRelPath(tenantId, resourceId)));
-          state.marks = { ...onDisk?.marks, ...state.marks, [name]: text };
-          await persistState(tenantId, resourceId);
+          resourceState(tenantId, resourceId);
+          await persistState(tenantId, resourceId, { [name]: text });
         });
       },
     },

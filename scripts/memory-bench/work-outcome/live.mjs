@@ -8,17 +8,17 @@
  * persona-arm from `.cache/memory-bench/209/checkpoints/`, and the report it writes carries ids, counts and scores
  * only. Keys stay refs: the providers read them from the live env file and the proxy strips them from every log.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { memoryProductHash } from "../acceptance.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
-import { CLAIM_JUDGE_INPUT_BOUND, openClaimJudges } from "../ontology-audit.mjs";
+import { CLAIM_JUDGE_INPUT_BOUND, judgeFailureCode, openClaimJudges } from "../ontology-audit.mjs";
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
 import { M41_FAMILIES, M41_HARNESSES, M41_RUN_LIMITS, readM411Partitions } from "./m41-families.mjs";
 import { M41_ENFORCEMENT_GRADER } from "./m41-metrics.mjs";
-import { M5_SLEEP_EVERY } from "./memory-arms.mjs";
+import { ADEV_AUDIT_ARM, ADEV_GATE, M5_SLEEP_EVERY } from "./memory-arms.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
 import { runWorkOutcome, SCORED_SESSION_FAILURES as SCORED_FAILURES } from "./run.mjs";
 import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from "./screen.mjs";
@@ -32,7 +32,7 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
 export const workOutcomeOutputTokens = ({ gate, model }) =>
   /nemotron/.test(model ?? "")
     ? 4096
-    : gate === "M-3" || gate === "M-T.D" || gate === "R3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5"
+    : gate === "M-3" || gate === "M-T.D" || gate === ADEV_GATE || gate === "R3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5"
       ? 16_384
       : gate === "K-1"
         ? 8192
@@ -45,6 +45,123 @@ export const LIVE_WORK_FAMILIES = Object.freeze(["recurring-failure", ...M41_FAM
 // Plan 221 Task 7: gate M-5 runs gate M-4.1's families too (`full` against `no-sleep`).
 const isM41Job = (options) => (options.gate === "M-4.1" || options.gate === "M-5") && M41_FAMILIES.includes(options.family);
 const isM5Job = (options) => options.gate === "M-5";
+/** Plan 223 Task 1: gate A-dev (`../dev-check.mjs`); only its full arm's claims go to the judges (W5, design section 3). */
+const isADev = (options) => options.gate === ADEV_GATE;
+export const auditsClaims = (options) => !isADev(options) || (options.arm === ADEV_AUDIT_ARM && options.claimAudit !== false);
+
+const tally = (codes) =>
+  Object.entries(codes)
+    .map(([code, count]) => `${code} x${count}`)
+    .join(", ");
+/** One judge route gave nothing usable too many times running. `codes` counts the failures of that run by code. */
+export class JudgeRouteDown extends Error {
+  constructor(ref, failures, codes = {}) {
+    super(`judge ${ref} failed ${failures} calls in a row (${tally(codes)}); the job stops before the other judges are paid for nothing`);
+    this.name = "JudgeRouteDown";
+  }
+}
+/** The harness's own bound on judge calls ran out. No route failed, and nothing more is sent. */
+export class JudgeBudgetSpent extends Error {
+  constructor() {
+    super(
+      "the claim audit reached its own judge budget (wire attempts, tokens or time) before every claim was judged; raise --judge-calls",
+    );
+    this.name = "JudgeBudgetSpent";
+  }
+}
+export const JUDGE_BREAKER_LIMIT = 6;
+/**
+ * Replies in a row that hold no verdict. A hard claim is asked three times and four claims run side by side, so twelve in a
+ * row can be four hard claims (plan 222 Task 2.1: Ergo gave no verdict on 13 of 45). Twice that is a judge that cannot do it.
+ */
+export const JUDGE_UNREADABLE_LIMIT = 24;
+/**
+ * Stops a claim audit whose judge route is down. In plan 223 Task 0.5 one judge failed before any call left, twice, and
+ * every claim was re-judged two more times by the judge that worked: $6.90 for an audit that could not finish. After
+ * `limit` route failures in a row no judge is called again, and `check()` fails the job. Persona checkpoints are kept.
+ *
+ * A reply that cannot be read as a verdict is no route failure: it clears that count and has its own, larger one. The
+ * harness's own judge budget (`judge_budget`) is neither: it stops the audit at once, under its own name. The A-dev smoke
+ * booked 30 attempts for 28 claims and two judges, and the refusals after the 30th read as "Ergo is down".
+ *
+ * `failures()` counts every failure per judge and code, for the report. `verdicts` (see {@link judgeVerdictCache}) keeps each
+ * judge's answer, so a claim asked again for one judge's sake does not pay the other.
+ */
+export function judgeBreaker(judges, { limit = JUDGE_BREAKER_LIMIT, unreadable = JUDGE_UNREADABLE_LIMIT, verdicts } = {}) {
+  let down;
+  const failures = {};
+  const count = (into, code) => {
+    into[code] = (into[code] ?? 0) + 1;
+  };
+  return {
+    check() {
+      if (down) throw down;
+    },
+    failures: () => structuredClone(failures),
+    judges: judges.map((judge) => {
+      const streak = { route: {}, verdict: {} };
+      const total = (codes) => Object.values(codes).reduce((sum, n) => sum + n, 0);
+      return {
+        ...judge,
+        generate: async (...args) => {
+          if (down) throw down;
+          const saved = verdicts?.get(judge.ref, args);
+          if (saved) return saved;
+          try {
+            const reply = await judge.generate(...args);
+            streak.route = {};
+            streak.verdict = {};
+            await verdicts?.set(judge.ref, args, reply);
+            return reply;
+          } catch (error) {
+            const code = judgeFailureCode(error);
+            failures[judge.ref] ??= {};
+            count(failures[judge.ref], code);
+            if (code === "judge_budget") down ??= new JudgeBudgetSpent();
+            else {
+              const kind = code.startsWith("verdict_") ? "verdict" : "route";
+              if (kind === "verdict") streak.route = {};
+              count(streak[kind], code);
+              const inRow = total(streak[kind]);
+              if (inRow >= (kind === "verdict" ? unreadable : limit)) down ??= new JudgeRouteDown(judge.ref, inRow, streak[kind]);
+            }
+            throw error;
+          }
+        },
+      };
+    }),
+  };
+}
+
+/**
+ * Each judge's verdicts of one job, kept beside its persona checkpoints: an audit that stops halfway pays only for the
+ * claims it had not read. One line per verdict: a hash of the judge and its prompt, the label and the note numbers.
+ */
+export async function judgeVerdictCache(path) {
+  const saved = new Map();
+  const text = await readFile(path, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  for (const line of text.split("\n").filter(Boolean)) {
+    try {
+      const { key, label, needed } = JSON.parse(line);
+      saved.set(key, { label, needed });
+    } catch {
+      // The last line of a job that was killed while it wrote.
+    }
+  }
+  const keyOf = (ref, [prompt, options]) => stableHash({ ref, prompt, instruction: options?.instruction ?? null });
+  return {
+    get: (ref, args) => saved.get(keyOf(ref, args)),
+    async set(ref, args, { label, needed }) {
+      const key = keyOf(ref, args);
+      saved.set(key, { label, needed });
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await appendFile(path, `\n${JSON.stringify({ key, label, needed })}`);
+    },
+  };
+}
 
 export function workOutcomeProtocol(options, productHash) {
   return stableHash({
@@ -68,6 +185,8 @@ export function workOutcomeProtocol(options, productHash) {
     ...(options.gate === "R3" ? { gate: options.gate, personaIds: options.personaIds ?? null } : {}),
     // Plan 223 Task 0.5: gate M-T's deferred jobs pin their gate and persona cap.
     ...(options.gate === "M-T.D" ? { gate: options.gate, personaLimit: options.personaLimit ?? null } : {}),
+    // Plan 223 Task 1: a gate A-dev job pins its gate, its persona cap and the sleep cadence.
+    ...(isADev(options) ? { gate: options.gate, personaLimit: options.personaLimit ?? null, sleepEvery: M5_SLEEP_EVERY } : {}),
     // Plan 222 Task 3: gate K-1 work-outcome jobs pin the gate and their persona cap.
     ...(options.gate === "K-1"
       ? { gate: options.gate, personaLimit: options.personaLimit ?? null, personaIds: options.personaIds ?? null }
@@ -103,6 +222,8 @@ export function parseLiveArgs(argv) {
     else if (arg === "--judge-calls") options.judgeCalls = Number(next());
     else if (arg === "--output") options.output = next();
     else if (arg === "--free-only") options.answerFreeOnly = true;
+    // Plan 223 Task 1, amendment 1: gate A-dev only (`auditsClaims`).
+    else if (arg === "--no-claim-audit") options.claimAudit = false;
     else if (arg === "--personas") options.personaLimit = Number(next());
     // Plan 222 Task 2.1: the personas by id (gate M-3's seven for the R3 re-read).
     else if (arg === "--persona-ids") options.personaIds = next().split(",").filter(Boolean);
@@ -197,7 +318,7 @@ export async function runLiveJob(options) {
   await mkdir(join(wire, "answer"), { recursive: true, mode: 0o700 });
   await mkdir(join(wire, "simulator"), { recursive: true, mode: 0o700 });
   const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, usageComplete: true, usageMissingExchanges: 0, byRoute: {} };
-  let answer, simulator, panel;
+  let answer, simulator, panel, breaker;
   const sum = (rows) => ({
     inputTokens: rows.reduce((n, row) => n + (row.inputTokens ?? 0), 0),
     cacheReadTokens: rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0),
@@ -232,8 +353,9 @@ export async function runLiveJob(options) {
   const base = {
     productHash,
     protocol,
-    kind:
-      r3 || k1
+    kind: isADev(options)
+      ? "223-adev-job"
+      : r3 || k1
         ? "222-k1-job"
         : isM5Job(options)
           ? "221-m5-job"
@@ -244,9 +366,38 @@ export async function runLiveJob(options) {
               : m3
                 ? "219-work-outcome-job"
                 : "209-work-outcome-job",
-    plan:
-      r3 || k1 ? "222" : options.harness ? "223" : isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : dmt ? "223" : m3 ? 219 : 209,
-    task: r3 ? "2.1" : k1 ? 3 : options.harness ? "0.6" : isM5Job(options) ? 7 : isM41Job(options) ? 8 : dmt ? "0.5" : m3 ? 7 : 6,
+    plan: isADev(options)
+      ? "223"
+      : r3 || k1
+        ? "222"
+        : options.harness
+          ? "223"
+          : isM5Job(options)
+            ? "221"
+            : isM41Job(options)
+              ? "220.1"
+              : dmt
+                ? "223"
+                : m3
+                  ? 219
+                  : 209,
+    task: isADev(options)
+      ? "1"
+      : r3
+        ? "2.1"
+        : k1
+          ? 3
+          : options.harness
+            ? "0.6"
+            : isM5Job(options)
+              ? 7
+              : isM41Job(options)
+                ? 8
+                : dmt
+                  ? "0.5"
+                  : m3
+                    ? 7
+                    : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
@@ -265,7 +416,9 @@ export async function runLiveJob(options) {
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
   };
-  const write = (body) => writeFile(options.output, `${JSON.stringify(body, null, 2)}\n`);
+  // Why judges gave no verdict, per judge and code (never a reply): an audit that ends well can still have had failures.
+  const judgeFailures = () => (breaker ? { judgeFailures: breaker.failures() } : {});
+  const write = (body) => writeFile(options.output, `${JSON.stringify({ ...body, ...judgeFailures() }, null, 2)}\n`);
   try {
     // The worker routes ride the answer proxy (one provider per id); a paid tiered Rehearsal route lifts free-only.
     const answerRefs = [...new Set([options.model, options.worker, options.rehearsalModel].filter(Boolean))].map(refOf);
@@ -285,7 +438,7 @@ export async function runLiveJob(options) {
       maxOutputTokens: workOutcomeOutputTokens(options),
     });
     // Gate M-4.1's family jobs score deterministic actions only (no claim panel, plan 220.1 harness design §9).
-    if (!isM41Job(options))
+    if (!isM41Job(options) && auditsClaims(options))
       panel = await openClaimJudges({
         refs: options.judges,
         calls: options.judgeCalls,
@@ -298,6 +451,9 @@ export async function runLiveJob(options) {
         // Raise retries429 to 6 for transient rate-limit bursts in W5/R3 (plan 222 Task 6, H5).
         limits: { inputTokens: options.judgeCalls * 3 * CLAIM_JUDGE_INPUT_BOUND, wallMs: 43_200_000, retries429: 6 },
       });
+    const checkpoint = personaCheckpoint({ job: options.job, protocol });
+    if (panel && isADev(options))
+      breaker = judgeBreaker(panel.judges, { verdicts: await judgeVerdictCache(join(checkpoint.dir, "judge-verdicts.jsonl")) });
     const workers = options.worker
       ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
       : {};
@@ -314,7 +470,7 @@ export async function runLiveJob(options) {
           concurrency: options.concurrency,
           ...(options.harness ? { harness: options.harness } : {}),
           ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
-          checkpoint: personaCheckpoint({ job: options.job, protocol }),
+          checkpoint,
           shouldStop: () => quota.hit === true,
           ...workers,
         })
@@ -329,12 +485,13 @@ export async function runLiveJob(options) {
           model: answer.models.get(options.model),
           simulatorProviders: simulator.providers,
           simulatorModel: simulatorModel(simulator.models.get(options.simulator)),
-          judges: panel.judges,
+          judges: breaker?.judges ?? panel?.judges ?? [],
+          ...(isADev(options) ? { activity: true, auditArms: auditsClaims(options) ? [options.arm] : [] } : {}),
           concurrency: options.concurrency,
           ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
           ...(options.personaIds ? { onlyPersonas: options.personaIds } : {}),
           ...(options.harness ? { harness: options.harness } : {}),
-          checkpoint: personaCheckpoint({ job: options.job, protocol }),
+          checkpoint,
           shouldStop: () => quota.hit === true,
           ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),
           // `workerSpec` is the worker's catalog model: the mem0 baseline's extraction calls go to it directly (plan 219.2 Task 16).
@@ -346,6 +503,7 @@ export async function runLiveJob(options) {
       if (error.message !== "WorkOutcomeTokenCeiling") throw error;
     });
     if (quota.hit) throw new QuotaExhausted();
+    breaker?.check();
     // A failed session is a provider or harness fault, never a score: the job fails and the campaign re-runs it from
     // the persona checkpoints (failed persona-arms are not checkpointed). Codes only.
     // The agent exhausting its own run limits is a scored outcome (W6 0), not a fault; everything else is a fault.

@@ -20,7 +20,8 @@ export type MemoryValidationCode =
   | "episode_excerpts_too_large"
   | "cue_limit"
   | "recall_priors_moved"
-  | "priming_fields_moved";
+  | "priming_fields_moved"
+  | "packed_text_corrupt";
 
 export class MemoryValidationError extends MemoryError {
   constructor(message: string, code: MemoryValidationCode = "validation") {

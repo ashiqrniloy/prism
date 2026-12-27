@@ -33,6 +33,7 @@ import {
   summarizeCoding,
 } from "./coding.mjs";
 import { BEAM_NORMALIZATION_VERSION, DATASETS, loadDataset, normalizeCodingItem, normalizeDataset, selectQuestions } from "./datasets.mjs";
+import { glmModel, legRouteFetch, takesTemperature } from "./dev-check-legs.mjs";
 import fixture from "./fixtures/synthetic.json" with { type: "json" };
 import { createAdmission, requireAttemptReservation, stableHash } from "./journal.mjs";
 import {
@@ -157,6 +158,8 @@ export const PROVIDERS = {
         limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
         capabilities: { reasoning: true },
       }),
+      // Gate A-dev's first leg (plan 223 Task 1, amendment 1): the package lists no GLM.
+      glmModel(module.defineBedrockModel),
     ],
   },
   "openai-codex": {
@@ -492,8 +495,8 @@ export function defaultTemperatureFetch(fetch) {
   return (input, init) => {
     if (typeof init?.body !== "string" || !init.body.includes('"temperature"')) return fetch(input, init);
     const body = JSON.parse(init.body);
-    // Nemotron shares Ergo's Bedrock route and does take a temperature.
-    if (!("temperature" in body) || /nemotron/.test(body.model)) return fetch(input, init);
+    // Nemotron, GLM and gpt-oss share Ergo's Bedrock route and do take a temperature.
+    if (!("temperature" in body) || takesTemperature(body.model)) return fetch(input, init);
     delete body.temperature;
     return fetch(input, { ...init, body: JSON.stringify(body) });
   };
@@ -546,7 +549,7 @@ export async function liveProviders(refs, temp, fetchOptions) {
           parameters: {
             ...model.parameters,
             maxTokens: fetchOptions?.maxOutputTokens ?? 4096,
-            ...(spec.noTemperature && !/nemotron/.test(ref.model) ? {} : { temperature: 0 }),
+            ...(spec.noTemperature && !takesTemperature(ref.model) ? {} : { temperature: 0 }),
           },
         });
       }
@@ -568,8 +571,15 @@ export async function liveProviders(refs, temp, fetchOptions) {
           (fetchOptions?.catalogPacing ? paidRoutes.length === 0 : fetchOptions?.freeOnly === true),
       });
       const shaped = spec.noTemperature ? defaultTemperatureFetch(base) : base;
+      // Gate A-dev's Bedrock legs: the leg's output limit and reasoning fields, in A-dev jobs only (`PRISM_ADEV_LEG`).
       const effort =
-        id === "commandcode" ? commandCodeEffortFetch(shaped) : id === "anthropic" ? anthropicThinkingBindingFetch(shaped) : shaped;
+        id === "bedrock"
+          ? legRouteFetch(shaped)
+          : id === "commandcode"
+            ? commandCodeEffortFetch(shaped)
+            : id === "anthropic"
+              ? anthropicThinkingBindingFetch(shaped)
+              : shaped;
       const routed = process.env.PRISM_MEMORY_BENCH_ERROR_LOG
         ? errorLogFetch(effort, id, process.env.PRISM_MEMORY_BENCH_ERROR_LOG)
         : effort;
@@ -664,6 +674,8 @@ export function isRetryableJudgeFailure(error) {
   const message = String(error?.message ?? "");
   const detail = `${message}\n${causeChainText(error)}`;
   if (terminalRetryCause(error) || isQuotaText(detail)) return false;
+  // What the product itself calls transient (Anthropic `api_error`, OpenAI `server_error` inside a stream), plan 223 Task 1.
+  if (["transient", "rate_limited"].includes(error?.cause?.failureClass)) return true;
   // Free-tier gateways enforce hourly request quotas; a retry after their reset is progress, not a
   // new arm, so honor it instead of burning the job's attempts on a 1-second backoff. Also retry
   // transient 429 / ZeroScoreRateLimited bursts (plan 222 Task 6, H5).

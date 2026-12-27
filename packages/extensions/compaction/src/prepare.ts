@@ -16,7 +16,10 @@ export interface PrepareLlmCompactionOptions {
    * {@link MAX_KEPT_SHARE} of the input cap, whatever this asks.
    */
   readonly keepRecentTokens?: number;
-  /** The kept tail's largest share of the input cap. Default {@link MAX_KEPT_SHARE}; `1` lets it take the whole cap. */
+  /**
+   * The kept tail's largest share of the input cap. Default {@link MAX_KEPT_SHARE}, where an unread tool round may take
+   * 60%; `1` lets it take the whole cap.
+   */
   readonly maxKeptShare?: number;
   readonly trackFileOperations?: boolean;
 }
@@ -48,6 +51,11 @@ export const KEEP_RECENT_SHARE = 0.2;
  * the same oversized tail, and every later run of the session failed `context_overflow`.
  */
 export const MAX_KEPT_SHARE = 0.4;
+/**
+ * At the default {@link MAX_KEPT_SHARE}, the newest tool round (one call message and all its results) may take this share
+ * while the model has not read it: a cut inside it would drop results it just asked for. Below the kernel's 80% trigger.
+ */
+const MAX_UNREAD_ROUND_SHARE = 0.6;
 
 export function prepareLlmCompaction(
   context: Pick<CompactionContext, "entries" | "trigger" | "inputCapTokens">,
@@ -60,13 +68,17 @@ export function prepareLlmCompaction(
     options.keepRecentTokens ??
       (hasCap ? Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.floor(cap * KEEP_RECENT_SHARE)) : DEFAULT_KEEP_RECENT_TOKENS),
   );
-  const maxKeptTokens = hasCap ? Math.floor(cap * (options.maxKeptShare ?? MAX_KEPT_SHARE)) : undefined;
+  const maxKeptShare = options.maxKeptShare ?? MAX_KEPT_SHARE;
+  const maxKeptTokens = hasCap ? Math.floor(cap * maxKeptShare) : undefined;
+  // Not after a refusal for size: the estimate was wrong there, and the one retry must be small. A host's own share is the bound.
+  const roomForRound = hasCap && maxKeptShare === MAX_KEPT_SHARE && context.trigger !== "overflow";
   const previous = findPreviousCompaction(context.entries);
   const startIndex = previous ? startAfterPrevious(context.entries, previous) : 0;
   const cutIndex = findLlmCompactionCutPoint(context.entries, {
     startIndex,
     keepRecentTokens,
     ...(maxKeptTokens === undefined ? {} : { maxKeptTokens }),
+    ...(roomForRound ? { maxUnreadRoundTokens: Math.floor(cap * MAX_UNREAD_ROUND_SHARE) } : {}),
   });
   const firstKeptIndex = cutIndex + 1;
   const turnStartIndex = findTurnStartIndex(context.entries, firstKeptIndex);
@@ -99,11 +111,17 @@ export function prepareLlmCompaction(
  * The index of the last entry the cut summarizes (the kept tail starts after it). The tail keeps the newest entries up to
  * `keepRecentTokens`, never past `maxKeptTokens` when given: an entry that would push the tail over it is summarized, and
  * so is everything before it. A tail never starts on a tool result: it reaches back to the call when that still fits,
- * else the orphaned results are summarized with the call.
+ * else the orphaned results are summarized with the call. A cut past a tool round the model has not read yet moves before
+ * it when the round and what follows fit `maxUnreadRoundTokens`.
  */
 export function findLlmCompactionCutPoint(
   entries: readonly SessionEntry[],
-  options: { readonly startIndex?: number; readonly keepRecentTokens?: number; readonly maxKeptTokens?: number } = {},
+  options: {
+    readonly startIndex?: number;
+    readonly keepRecentTokens?: number;
+    readonly maxKeptTokens?: number;
+    readonly maxUnreadRoundTokens?: number;
+  } = {},
 ): number {
   const startIndex = options.startIndex ?? 0;
   const keepRecentTokens = Math.max(0, options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS);
@@ -122,13 +140,25 @@ export function findLlmCompactionCutPoint(
   // Reach back to the call that a leading tool result answers, while the tail still fits.
   let reach = firstKeptIndex;
   let reachKept = kept;
-  while (reach > startIndex && isToolResultEntry(entries[reach])) {
+  while (reach > startIndex && startsOnToolResult(entries, reach)) {
     reach -= 1;
     const previous = entries[reach];
     if (previous) reachKept += estimateEntryTokens(previous);
   }
-  if (reachKept <= maxKept) firstKeptIndex = reach;
-  else while (firstKeptIndex < entries.length && isToolResultEntry(entries[firstKeptIndex])) firstKeptIndex += 1;
+  if (reachKept <= maxKept && !startsOnToolResult(entries, reach)) firstKeptIndex = reach;
+  else while (startsOnToolResult(entries, firstKeptIndex)) firstKeptIndex += 1;
+  if (options.maxUnreadRoundTokens !== undefined) {
+    // The last assistant message, when tool results follow it: no reply after it means the model has not read them.
+    let round = entries.length - 1;
+    while (round >= 0 && entries[round]?.message?.role !== "assistant") round -= 1;
+    if (
+      round >= startIndex &&
+      round < firstKeptIndex &&
+      isToolResultEntry(entries.slice(round + 1).find((entry) => entry.message)) &&
+      sumTokens(entries.slice(round)) <= options.maxUnreadRoundTokens
+    )
+      firstKeptIndex = round;
+  }
   return Math.max(startIndex - 1, firstKeptIndex - 1);
 }
 
@@ -155,6 +185,12 @@ function findTurnStartIndex(entries: readonly SessionEntry[], firstKeptIndex: nu
 
 function isToolResultEntry(entry: SessionEntry | undefined): boolean {
   return entry?.kind === "message" && entry.message?.role === "tool";
+}
+
+/** Whether a tail from `index` would replay a tool result first; a run's own entries may sit between a call and its result. */
+function startsOnToolResult(entries: readonly SessionEntry[], index: number): boolean {
+  for (let at = index; at < entries.length; at += 1) if (entries[at]?.message) return isToolResultEntry(entries[at]);
+  return false;
 }
 
 function messages(entries: readonly SessionEntry[]): readonly Message[] {

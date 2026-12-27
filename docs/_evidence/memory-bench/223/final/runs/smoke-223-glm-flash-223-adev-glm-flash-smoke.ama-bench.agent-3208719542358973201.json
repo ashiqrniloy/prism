@@ -1,0 +1,132 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adev-glm-flash-smoke.ama-bench.agent",
+  "attemptId": "223-adev-glm-flash-smoke.ama-bench.agent@1",
+  "arm": "agent",
+  "models": {
+    "answer": "bedrock/zai.glm-4.7-flash",
+    "worker": "bedrock/zai.glm-4.7-flash"
+  },
+  "maxOutputTokens": 16384,
+  "partition": "dev",
+  "maxInputTokens": 40000000,
+  "usageSource": "wire-proxy",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "protocol": "46cb38f42df3d8c98a0e61a629abe539965572a18e893462dc3bec90b8403936",
+  "status": "failed",
+  "failure": {
+    "name": "AmaBenchEpisodeFaults",
+    "message": "1 episodes failed",
+    "episodes": [
+      {
+        "episode_id": "75",
+        "name": "AmaBenchRunFault",
+        "message": "episode 75 ingest chunk 0: run failed (ERR_PRISM_RUN_LIMIT)"
+      }
+    ]
+  },
+  "episodes": [],
+  "summary": {
+    "accuracy": null,
+    "byType": {
+      "A": {
+        "n": 0,
+        "accuracy": null
+      },
+      "B": {
+        "n": 0,
+        "accuracy": null
+      },
+      "C": {
+        "n": 0,
+        "accuracy": null
+      },
+      "D": {
+        "n": 0,
+        "accuracy": null
+      }
+    },
+    "byDomain": {},
+    "judgeAgreement": null,
+    "judgeDisagreements": 0,
+    "diagnoses": {
+      "retrieval": 0,
+      "answer": 0,
+      "judge-split": 0
+    },
+    "questions": 0,
+    "episodes": 0,
+    "mechanisms": {
+      "ingest": {
+        "requests": 0,
+        "memoryBlockRequests": 0,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 0,
+        "probationItems": 0,
+        "tailItems": 0,
+        "userNoteItems": 0,
+        "memoryToolCalls": 0,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      },
+      "answer": {
+        "requests": 0,
+        "memoryBlockRequests": 0,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 0,
+        "probationItems": 0,
+        "tailItems": 0,
+        "userNoteItems": 0,
+        "memoryToolCalls": 0,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      }
+    }
+  },
+  "inputTokens": 415823,
+  "cacheReadTokens": 185312,
+  "outputTokens": 16910,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 415823,
+      "cacheReadTokens": 185312,
+      "outputTokens": 16910,
+      "exchanges": 68,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0
+    }
+  }
+}

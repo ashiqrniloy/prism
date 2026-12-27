@@ -109,7 +109,7 @@ refuses drift.
 
 Plan 216 Task 2's memory-model criteria are in `memory-model-criteria.json`, frozen before any plan 217–222 code
 (219.1 included). They judge every gate of the memory-model track: M-1 (STM, S1–S4), M-2 (WM, M1–M7; dropped with working memory, see below), M-3
-(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-4.1 (non-declarative, measurable harness, N1–N10), M-5 (Sleep, Z1–Z4), K-1 (the wiki: plan
+(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-4.1 (non-declarative, measurable harness, N1–N10), M-5 (Sleep, Z1–Z5), K-1 (the wiki: plan
 208's `three-tier-criteria.json`, referenced by hash with `P+O` mapped to `ltm+wiki`, never copied) and A (plan 223's
 held-out acceptance, which pins the robustness, three-tier, work-outcome and memory-model hashes). Each row is typed
 tests (`gain`, `nonInferior`, `exact`, `atMost`, …) so `memoryModelVerdict()` computes it with no hand-set value.
@@ -981,6 +981,50 @@ the evidence README also pins the pretty-printed file's SHA-256.
 
 See [baseline findings](../../docs/_evidence/memory-bench/202/cache-stability/README.md).
 This command measures existing behavior; it does not enable a campaign or repair caching.
+
+## Product freeze (plan 223 Task 1)
+
+The freeze pins the product that gate A reads, and lists everything in it. It is taken after the paired development
+check (gate A-dev), on the same product.
+
+```sh
+timeout 600 bun scripts/memory-bench/audit/readiness.mjs --freeze [--out docs/_evidence/memory-bench/223/freeze/record.json]
+```
+
+The command makes no model call. It either writes the record or prints every blocker, writes nothing and exits 1. So it
+is also the way to see what is still open.
+
+**Hash.** `frozenProductFingerprint()` in `product-fingerprint.mjs` covers `packages/memory/system/src`,
+`packages/memory/core/src`, the kernel `src` and `packages/knowledge/wiki/src`, without test files. The older hashes keep
+their paths, because recorded evidence pins them. The record holds all of them for the same tree.
+
+**Sources.** `audit/freeze-sources.json` is the one hand-written table: a label and a path per plan change, gate verdict,
+lever and removal, plus the owner's open questions (`ownerItems`). It never holds a hash; the command computes each
+one. To close an owner question, fill in `answer` (the owner's words), `by` and `decidedAt`.
+
+| Blocker | What it means |
+| --- | --- |
+| `tree-dirty:<n>` | Files differ from the commit. The record's own file does not count |
+| `frozen-paths-hold-ignored-files:<n>` | A git-ignored file would be in the hash and in no commit |
+| `cache-stability-*` | The pin in the next section does not name this product |
+| `freeze-prefix-suite-failed` | The prefix suite failed. It adds the session tiers' `prefix-stability.test.ts` to that pin's two files |
+| `freeze-source-missing`, `freeze-source-value-missing` | A listed file, or a value read from it, is gone |
+| `freeze-plan-unlisted`, `freeze-gate-unlisted` | A plan from 216 to 223, or a development gate, has no table row |
+| `freeze-defaults-file-stale` | `defaults.json` differs from what the code resolves |
+| `memory-model-criteria-invalid`, `slimmed-*` | The criteria file, or plan 210's record, fails its own check |
+| `owner-decision-open:<id>` | An `ownerItems` row has no answer, or a `laterGates` verdict says "to the owner" with no later row that cites the owner's decision with its date, as `(owner, 2026-12-27)` |
+| `freeze-verdicts-unlisted` | A gate's `verdicts*.json` under `memory-model/` has no table row |
+| `freeze-source-ignored:<path>` | Git ignores a cited file, so no commit holds it |
+| `freeze-out-*` | `--out` is inside a hashed path, or names a file that is not a freeze record |
+| `a-dev-report-missing`, `-of-another-product`, `-not-accepted` | See the report below |
+
+**A-dev report.** The table's `aDevReport` names the file. The freeze reads `frozenProductHash` (must equal the tree's),
+`verdict` (`pass`, or anything else with `ownerAcceptance: { by, at, text }`) and, when present, `arms`. The margin,
+models and arms are the owner's decisions and live in that report, not in this code.
+
+**Gates A-dev and A.** `assertFreezePin(manifest, { gate })` replaces `assertCacheStabilityPin` for these two, which
+refuses any manifest that names the whole product. The manifest carries `frozenProductHash`. Gate A's also carries
+`freezeRecordSha256`. Gate A-dev calls it before any paid job; gate A does not exist yet.
 
 ## Cache-stability pin, equivalence and cache probe (plan 202 Task 4.15)
 
@@ -3420,6 +3464,40 @@ timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model -
 - **Reports carry counts only.** A sleep pass reports scopes, per-job read/written/rejected/calls, usage, millis and a
   stop code; `m5-claims.mjs` writes ids, counts and labels, never note text.
 
+**Long-lived personas (plan 223 Task 0.6).** `--long` runs the same two arms on harness `m41.1`: 18 sessions per persona, six
+sleeps, and a scale fixture that holds the `Makefile` and `ship.sh` its procedures name. It is a development reading beside gate
+M-5's closed verdict, never in place of it. Harness `m41` keeps its hashes. The jobs run from the pinned worktree
+`.cache/memory-bench/223/sleep-long/tree`; `m5BudgetGate` halts before a job once finished reports reach the owner's cap.
+
+```sh
+timeout 300 bun scripts/memory-bench/sleep-gate.mjs --manifest --long [--smoke]
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --long --parallel-arms 3
+timeout 600 bun scripts/memory-bench/m5-evidence.mjs --long   # 223/sleep-long/{evidence,verdicts}.json
+```
+
+A job the cap stops has no report. Its personas finished in both arms go to `runs/stopped-acquisition-nem3d.json` and are read in
+`beside.stoppedAcquisition`, never in a row. Result (2026-12-26): no Z1 metric gains or regresses, Z3 misses, Sleep stays
+off by default. See `docs/_evidence/memory-bench/223/sleep-long/README.md`.
+
+**Sleep's rows since plan 223.1 Task 7** (amendment 37, owner decision `sleepShrinksStore`). Z3 asks Sleep to save at least 10% of the
+used bytes on recurring and W1–W4 stores and to add none on scale, on each registered half, with both stores in the current layout.
+Z5 asks for zero differing `memory.recall` answers and records, packed against unpacked. Z1 and Z2 are reported and no longer decide
+(`required: false`). Gate M-5 stays closed on the rows it ran on (`gates.M-5.asRun`), and `writeM5Evidence` refuses to score its
+phases again.
+
+**Z1 at gate A** (amendment 38, owner decision `sleepNoDropAtGateA`, `gates.A.readings.Z1`). A drop blocks gate A; a gain is not
+needed. Every Z1 metric must be non-inferior to `no-sleep` (CI low at or above −2 points on every answer model; test kind
+`noneRegress`). An interval too wide to exclude a loss of more than 2 points is a miss, and a metric that was not measured, or was
+measured on fewer answer models than another, leaves the row `missing`; neither passes. The test sees only the models in the
+evidence, so whoever builds it must check that every acceptance model is there. So gate A must run `no-sleep` paired with a `full`
+arm that sleeps, on W1–W4 and the multi-session lifecycle, on every acceptance model. Multi-session QA still waits for a suite
+(`scope.awaitingSuite`), so until one is adopted, or the owner takes that metric out, Z1 cannot read `pass`. At gate M-5 Z1 stays
+reported only.
+
+```sh
+timeout 600 bun scripts/memory-bench/sleep-gate.mjs --sizes <stores>   # used bytes per family and half; layoutSaved apart
+```
+
 ## Gate M-T's deferred rows (plan 223 Task 0.5)
 
 Gate M-T's owner cut (2026-12-04) deferred 19 live jobs: the seven retrieval leave-one-outs, `full-r-noprobation` and
@@ -3443,6 +3521,127 @@ timeout 300 bun scripts/memory-bench/deferred-mt.mjs --evidence [--smoke]   # 22
   row nobody read never switches a stage. A stage whose removal is better on agent work goes to the owner.
 - **The lifecycle row** is R1's use-verified share, paired by seed (seven seeds, so its interval is wide).
   `summary.verifiedByChannel` adds the share by note kind and delivery channel (probation, recall, undelivered).
+
+## Combined development check: pooled score and three-way report (plan 223 Task 1)
+
+`pooled-work.mjs` holds the statistic of the approved design in `docs/_evidence/memory-bench/223/final/design.md`. It is a
+library with no command; gate A-dev (below) supplies the registered values. **Nothing in it is registered:** the margin, the named rows and the expected personas are required inputs.
+
+- **Pooled score** (`pooledAgentWork`). The equal-weight mean of the paired W1, W2, W3 and W6 differences in points, positive when
+  the candidate is better, with a 95% interval over personas (seed 7, 10,000 draws).
+- **Outcome** (`fullProductReport`). `harm`: the score's interval is below 0, or a named row is worse after Holm. `pass`: no harm,
+  and the lower bound is at least minus the margin. `not-decided`: the rest. Harm is read first.
+- **Beside it,** each row carries its registered 2-point reading, which decides nothing. W4 counts requests, so it carries the
+  registered 10% relative reading instead.
+- **Missing data throws:** a persona, session, question or named row absent from one arm or both, unequal sessions per persona, or a
+  session that failed in the harness. `pairedWorkRows` refuses runs of different products, models, partitions or criteria.
+- **Limit.** A suite with few conversations rarely reads worse: LoCoMo has 9, so all 9 must move the same way. Read its interval.
+  `canReadWorse: false` marks a row whose clusters are too few for the guard to fire on it alone. `unguardedPooledRows` lists pooled
+  rows that `namedRows` leaves out: a loss there can hide behind another row's gain.
+
+## Gate A-dev: the combined development check, live (plan 223 Task 1)
+
+`dev-check.mjs` runs the registered design (`docs/_evidence/memory-bench/223/final/design.md`, approved 2026-12-26), development
+data only, under one $45 cap. `P` and every memory arm are configurations of the same commit.
+
+| Block | Arms | Size | Pair that decides |
+|---|---|---|---|
+| Work-outcome | `P`, `agent`, `agent-sleep` | 70 personas | `agent-sleep` vs `P`; Sleep alone vs `agent` |
+| LoCoMo | `P`, `full-r` | 60 questions | `full-r` vs `P` |
+| AMA-Bench | `P`, `agent` | 144 questions | `agent` vs `P` |
+| Lifecycle | `full-r` | 7 seeds | none: R1 beside Task 0.5's |
+| session-bench-long | `memory-off-llm`, `STM-only` | 3 development sessions | none: a direction |
+
+**Legs** (`dev-check-legs.mjs`, `223/final/amendment-1.md`). A leg is one model that answers, works for the memory and plays the user
+in every arm. Claude Haiku 5.5 was the first; it stopped at $7.31 when the Anthropic credit ran out, and its records stay. The order
+now, all on Bedrock: `glm-flash`, `nemotron`, `gpt-oss`. Each leg has its own job ids, stores, answers, checkpoints, wire logs,
+journals and manifests; all share the ledger and the cap. A report pairs arms inside one leg.
+
+- **Go rule** (`GO_RULE`, `goVerdict`). GLM runs its smoke. If it passes every line, it runs the gate and no other leg is tried. If it
+  fails one, the next leg runs its smoke. The rule reads tool calls, replies, errors, worker writes, prompt sizes, `P`'s levels and
+  the projected price. It never reads a memory arm's score. A reply is judged as the provider reads it: reasoning alone is an empty
+  reply. A leg with a running smoke job reads `pending`.
+- **Temporary files.** Set `TMPDIR` to a folder on disk for a paid run: jobs work in the system's temporary folder, and a full `/tmp`
+  stops them.
+- **What the cash may leave unread.** `P`, `agent-sleep`, LoCoMo and AMA-Bench run first, and the verdict needs all of them. `agent`,
+  the lifecycle and session-bench-long follow. They wait while running jobs may still need the cash. What the $42 ceiling cuts there
+  goes into the report's `notRead`. This holds only once the owner has approved amendment 1, and so does the gate phase.
+- **A leg's smoke** may cost $2.50: two personas of each family for the three work-outcome arms, one LoCoMo conversation, one AMA-Bench
+  episode with 136K-token prompts (on Haiku), one lifecycle seed, five tasks of one long session. No claim audit and no probes.
+- **Settings** are applied in `legBody`, in front of the transport, in A-dev jobs only (`PRISM_ADEV_LEG`). Change one after a leg has spent
+  money, and its saved items belong to other settings: move them away, or add a leg under a new name.
+
+```sh
+# On the committed tree. Commit the owner gate record after --bind, which fills in the manifest hashes of every open leg.
+timeout 300 bun scripts/memory-bench/dev-check.mjs --bind
+timeout 120 bun scripts/memory-bench/dev-check.mjs --leg glm-flash --preflight --smoke   # free: tree, gate, freeze pin, cash guard, order
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --leg glm-flash --smoke --parallel-arms 5
+timeout 60 bun scripts/memory-bench/dev-check.mjs --health [--json]                      # while it runs; also --spend, --estimate
+timeout 60 bun scripts/memory-bench/dev-check.mjs --go                                   # every leg's lines, and which leg is next
+# The owner approves amendment 1 (owner-gate.json: amendment.status "approved", approvedBy "owner", approvedAt). Then, on the leg --go names:
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --leg glm-flash --parallel-arms 5
+timeout 300 bun scripts/memory-bench/dev-check.mjs --leg glm-flash --report              # 223/final/report.json
+```
+
+`--leg` has no default. `campaign.mjs … --manifest --leg <leg> [--smoke]` writes a manifest without binding it.
+
+- **Before a paid call.** The tree must be clean apart from this gate's own outputs in `223/final/`. The manifest pins the last
+  commit that changed anything else (plan text excepted), `frozenProductHash`, the four criteria hashes, `design.md`'s sha256 and
+  the partition. `PRISM_MEMORY_BENCH_SOURCE` is set to that commit, and refused if it names another. `assertFreezePin` needs a
+  current cache-stability record. The gate phase also needs a completed smoke on the same product and one usable reply per judge.
+- **Cash guard** (`dev-check-cash.mjs`), a preload in every child. Each model request reserves its largest possible price in one
+  SQLite ledger (`.cache/memory-bench/223/a-dev/cash.sqlite`) before it leaves, and settles at the usage in the reply. Prices
+  include the cache write (1.25 times input) and Haiku's five-fold price over 100,000 prompt tokens. The Bedrock legs report no cached
+  tokens and have no cache price, so each of their tokens is priced as a fresh one. A leg's smoke stops at $2.50 and the gate at $42. A call that never came back
+  keeps its reservation, and so does a stream cut before its end; a route without a price is refused. A child that outlived a
+  killed campaign is refused once the restart takes its job, so no work is paid twice side by side. A job starts only if the money spent, what running jobs still
+  need and its own expected price fit together. **Keep the ledger:** it is the cap's memory over restarts, and it also covers a bisection.
+- **Why not Task 0.5's guard.** It estimated $38 and spent $54.41 at these prices. It counted finished reports only, left out
+  cache writes and the over-100K price, and paid one judge three times over while the other was down.
+- **Judges** read claims on `agent-sleep` only. The report's `judgeFailures` counts every failure per judge and code
+  (`judgeFailureCode`). Three things stop the audit, each under its own name; finished personas and verdicts are kept:
+  - six route failures in a row of one judge (`JudgeRouteDown`, which lists the codes);
+  - 24 replies in a row without a readable verdict (the same error). One such reply is a hard claim, not a dead route;
+  - the audit's own judge budget (`JudgeBudgetSpent`). `ADEV_JUDGE_CALLS` covers every claim both audits can sample, once per
+    judge, with three wire attempts each. The first smoke booked 30 attempts for 56 judgements and blamed Ergo for the refusals.
+- **Transient faults** (an overload, a 5xx, a dropped stream). Every agent keeps the product's own retry, the same in both arms
+  of a pair. On top of it:
+
+  | Block | What is tried again | What a lasting fault costs |
+  |---|---|---|
+  | Work-outcome | a session, from the store as it was before it; the simulator's call; a claim's judges (8 tries) | the persona |
+  | LoCoMo, probes | an answer (3 tries) and a judge (8 tries) | that answer or verdict |
+  | AMA-Bench | a question's answer run and a judge (3 tries each) | the episode |
+  | Lifecycle | nothing more | the seed |
+  | session-bench-long | the request, for up to four minutes | the session |
+
+  A usage limit or a cash-guard refusal is never tried again.
+- **Refused calls.** The job's journal (`a-dev/jobs/<job>.jsonl`) keeps an `error` row for every HTTP status of 400 or more: the
+  provider's error type and message, at most 300 characters, with keys and anything quoted from the request removed. `--health` prints them.
+- **Resume.** Run the same command again. Work-outcome, AMA-Bench, LoCoMo and the lifecycle resume from their checkpoints, and a claim
+  audit from its saved verdicts; a session-bench-long session starts over.
+- **After a harness-only commit** (commit, `--bind`, run again): the new manifest starts a new journal, and the jobs an earlier one
+  completed are not run again while `productHash`, `dependencyHash` and the job stand (`finished` in the execution manifest). A job's
+  limits and prices are not part of it.
+- **`dependencyHash`** covers the sources of `packages/providers` and `packages/extensions/compaction` (tests left out).
+  `productHash` covers `packages/memory` and `src` only, and `memory-off-llm` runs on that compactor. A change there runs every job
+  again, the smoke first, and starts new LoCoMo and probe answers. Saved personas, episodes and seeds are keyed by `productHash`
+  alone: move their checkpoint folders away when the change can alter an answer.
+- **A harness change that alters what a block measures** is something the check cannot see. Raise the number of each block it touches
+  in `BLOCK_REVISION` (`dev-check.mjs`), so both arms of a pair run on one build, and move the checkpoint folders away as above.
+- **One tool call per turn** (both long arms). `deferredCallsPackage` answers a turn's later calls without running them. It marks them
+  by the kernel's call ids: the provider's ids stop matching after a session's first compaction, which is how the first smoke ran
+  parallel reads.
+- **Leave the checkout alone while it runs.** Children load `packages/`, `src/` and `scripts/` from it when they start. The next job
+  does not start once one of these differs from the pinned commit (`tree-changed`); plans and evidence may change.
+- **Children** (`dev-check-jobs.mjs`). AMA-Bench's own command has a fixed arm table, and session-bench-long's is bound to its approved
+  models. This entry runs their exported jobs with this gate's arms. It leaves out `parallel_tool_calls` and the workers' `reasoning_effort`,
+  which Anthropic refused; the runner itself keeps one tool call per turn.
+- **Report** (`dev-check-report.mjs`). Harm first, then pass, else `not-decided`; a LoCoMo or AMA-Bench estimate under -10 blocks a pass.
+  A missing or failed job, a capped decision job, or a report filed under another arm's name, makes the verdict `incomplete`, never a pass. On `not-decided`, the owner's word goes into
+  `ownerAcceptance: { by, at, text }`, which a rebuild of the same read keeps.
+- **Health warnings.** A memory arm with no STM call after 40 agent calls, no store, no note, no Rehearsal or no Sleep pass, and in
+  the gate no Rehearsal write or no Sleep model call over all personas, is a fault of the harness: stop and look.
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 
@@ -3539,3 +3738,47 @@ timeout 3000 bun scripts/memory-bench/lexical-leg-speed.mjs --notes 10000,100000
 timeout 2400 bun scripts/memory-bench/index-write-speed.mjs --notes 5000,20000,50000 --writes 200 --coalesce-ms 1000 \
   --output docs/_evidence/memory-bench/219.3/index-write-speed.json
 ```
+
+## Can Sleep replace its sources? (plan 223.1 Task 2)
+
+`store-notes.mjs` reads every note of a SQLite store through the product, on a temporary copy: a packed note's text cannot be read
+by SQL (plan 223.1 Task 4).
+
+`consolidate-sim.mjs` applies the fold and purge rules of `consolidate-rules.mjs` to copies of the persona stores kept from
+plan 223 Task 0.6 (they exist on one machine only) and measures used bytes and recall against the untouched copy and the paired
+no-Sleep store. The rules, probes and go/no-go are registered in `docs/_evidence/memory-bench/223.1/design.md`; its hash is checked
+on every run. No model call; evidence holds ids, counts and hashes.
+
+```sh
+timeout 600 bun scripts/memory-bench/consolidate-sim.mjs --half dev --grid                        # grid-dev.json
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half dev --variant base --control      # control.json
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half dev --pick '{"exchange":0.7}'     # pick.json: the grid's best only
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half confirm                           # confirm.json, the picked variant once
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half all                               # all.json, after the confirmation
+```
+
+- `--variant` takes `base` or JSON with the knobs that differ from the base.
+- `--personas rf3,wa5` reads a few development personas and writes no evidence.
+- The confirmation half stays closed without a recorded pick, for any other variant, and after the rules file changed.
+- Copies stay in `.cache/memory-bench/223.1/work-<pid>/`.
+- `recall` in a summary is `held`, `lost`, or `unread` when a probe set has under 30 queries: an empty set loses nothing, but it
+  shows nothing either. `best` follows the registered rule, which lets an unread set pass; `bestRead` is the best variant with
+  every set read, or `null`.
+- P1 and P4 follow the design's words (any removed record). P1a and P4a ask only about records that were active before. Both
+  must hold. `extra.stillHeld` (values a kept record also holds) and `corner` (settings outside the registered search) never decide.
+
+## Does the built pack job lose anything? (plan 223.1 Task 8)
+
+`pack-check.mjs` runs Sleep's real `pack` job on copies of the same 50 store pairs and applies the rules of
+`docs/_evidence/memory-bench/223.1/design-2.md`: used bytes against the paired no-Sleep store in the same layout, per half; every
+P2 and P3 query and one query per note through the real tool, packed against unpacked, character for character; every exported
+record; and the median time of `memory.recall`. It ends with `growth.mjs`'s stream on SQLite, with and without `pack`. No model call.
+
+```sh
+timeout 1800 bun scripts/memory-bench/pack-check.mjs --write             # 223.1/product.{json,md}; exit 1 on a miss
+timeout 120 bun scripts/memory-bench/pack-check.mjs --personas rf3,ns1   # a look, writes nothing
+```
+
+- `Date` stands still for both copies while they answer; nothing in a returned text is normalised.
+- The growth stream loads LongMemEval-M from the cache and needs about 12 GB of memory.
+- Copies stay in `.cache/memory-bench/223.1/pack-check-<pid>/`.

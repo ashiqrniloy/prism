@@ -30,6 +30,7 @@ import {
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem, { foldObservationalMemoryLedger } from "../../index.js";
 import { recordData } from "../ledger.js";
+import { STM_CLOSING_RULE } from "../workers/stm.js";
 
 const FIXTURES = new URL("./fixtures/no-sources-016/", import.meta.url);
 const CAPTURE = process.env.PRISM_CAPTURE_016_GOLDENS === "1";
@@ -38,13 +39,38 @@ const MODEL = { provider: "main", model: "main-model", limits: { contextWindow: 
 const BUILD_OUTPUT = `BUILD-OK 35 tests across 3 files\n0 fail\n${"log line ".repeat(120)}`;
 const DEPLOY_OUTPUT = "DEPLOY-OK release 7 is live";
 /**
- * The one deliberate change to the STM worker's request since 0.16.0 (plan 222 Task 2.1: records keep recalled note ids). It is
- * mapped back to the 0.16.0 wording before hashing, so the 0.16.0 hashes still prove that nothing else changed.
+ * What changed on purpose in the STM worker's requests since 0.16.0. Each change is asserted, then undone before hashing,
+ * so the 0.16.0 hashes still prove that nothing else changed:
+ *
+ * - the identifier rule names recalled note ids (plan 222 Task 2.1): mapped back to the 0.16.0 wording;
+ * - the request ends with {@link STM_CLOSING_RULE} (plan 223 Task 0.6): that one line is cut;
+ * - a reply with a single call no longer ends the pass (plan 223 Task 0.6): the follow-up requests are kept apart, and
+ *   `stm_requests_since_016_add_one_line_and_one_follow_up` asserts what they are.
  */
 const STM_IDENTIFIER_RULE = {
   now: "Keep identifiers, recalled note ids, paths, commands, errors and numbers exact; leave out tool-call ids and other hashes unless",
   v016: "Keep identifiers, paths, commands, errors and numbers exact; leave out tool-call ids and hashes unless",
 };
+
+/** One STM pass: its first request as 0.16.0 sent it, the calls the worker replied with, and the requests that followed. */
+interface StmPass {
+  readonly messages: ProviderRequest["messages"];
+  readonly request: string;
+  calls: number;
+  readonly followUps: ProviderRequest["messages"][];
+}
+
+/** The messages without {@link STM_CLOSING_RULE}, which must be the last line of the user message and nowhere else. */
+function withoutClosingRule(messages: ProviderRequest["messages"]): ProviderRequest["messages"] {
+  assert.equal(JSON.stringify(messages).split(STM_CLOSING_RULE).length, 2, "the closing rule is there once");
+  return messages.map((message) => {
+    if (message.role !== "user") return message;
+    const [part, ...rest] = message.content;
+    assert.ok(part?.type === "text" && rest.length === 0, "the STM user message is one text");
+    assert.ok(part.text.endsWith(`\n${STM_CLOSING_RULE}`), "the closing rule is the last line");
+    return { ...message, content: [{ ...part, text: part.text.slice(0, -(STM_CLOSING_RULE.length + 1)) }] };
+  });
+}
 
 const userLines = (request: ProviderRequest): string =>
   request.messages
@@ -63,6 +89,7 @@ interface Capture {
   compaction: unknown;
   contextAfterCompaction: unknown;
   stmRequests: string[];
+  stmPasses: StmPass[];
 }
 
 /**
@@ -70,18 +97,29 @@ interface Capture {
  * the test set on "recall"; otherwise it answers text. The STM worker records one `result` per batch citing every entry
  * of it, and the task state on the batch that holds "build it".
  */
-function scriptedProvider(state: { recallArgs?: JsonObject; mainRequests: ProviderRequest[]; stmRequests: string[] }): ModelProvider {
+function scriptedProvider(state: { recallArgs?: JsonObject; mainRequests: ProviderRequest[]; stmPasses: StmPass[] }): ModelProvider {
   let calls = 0;
   return {
     id: "main",
     async *generate(request) {
-      calls += 1;
+      const followUp = request.messages.some((message) => message.role === "tool") && request.tools?.some((t) => t.name === "record_event");
+      // Call ids are transcript text a later STM request carries, so a follow-up 0.16.0 never sent must not shift them.
+      if (!followUp) calls += 1;
       const names = new Set(request.tools?.map((tool) => tool.name) ?? []);
       if (names.has("record_event")) {
-        const sent = JSON.stringify({ messages: request.messages, tools: request.tools, options: request.options });
-        assert.ok(sent.includes(STM_IDENTIFIER_RULE.now), "the STM request carries the identifier rule");
-        state.stmRequests.push(sent.replace(STM_IDENTIFIER_RULE.now, STM_IDENTIFIER_RULE.v016));
-        if (!request.messages.some((message) => message.role === "tool")) {
+        if (followUp) {
+          state.stmPasses.at(-1)?.followUps.push([...request.messages]);
+        } else {
+          const messages = withoutClosingRule(request.messages);
+          const sent = JSON.stringify({ messages, tools: request.tools, options: request.options });
+          assert.ok(sent.includes(STM_IDENTIFIER_RULE.now), "the STM request carries the identifier rule");
+          const pass: StmPass = {
+            messages: [...request.messages],
+            request: sent.replace(STM_IDENTIFIER_RULE.now, STM_IDENTIFIER_RULE.v016),
+            calls: 1,
+            followUps: [],
+          };
+          state.stmPasses.push(pass);
           const batch = userLines(request);
           const ids = [...batch.matchAll(/^\[[^\]]+\] \[([^\]]+)\]/gm)].map((match) => match[1] ?? "");
           const description = batch.includes("DEPLOY-OK")
@@ -92,10 +130,12 @@ function scriptedProvider(state: { recallArgs?: JsonObject; mainRequests: Provid
           yield providerToolCall(
             toolCallContent(`o${calls}`, "record_event", { kind: "result", description, sourceEntryIds: ids } as never),
           );
-          if (batch.includes("build it"))
+          if (batch.includes("build it")) {
+            pass.calls += 1;
             yield providerToolCall(
               toolCallContent(`t${calls}`, "record_task_state", { goal: "Ship release 7", nextSteps: ["Deploy release 7"] } as never),
             );
+          }
         }
         yield providerDone();
         return;
@@ -155,9 +195,9 @@ function lastRecallResult(entries: readonly SessionEntry[]): unknown {
 const requestMessages = (request: ProviderRequest | undefined) => request?.messages ?? [];
 
 async function runScenario(): Promise<Capture> {
-  const state: { recallArgs?: JsonObject; mainRequests: ProviderRequest[]; stmRequests: string[] } = {
+  const state: { recallArgs?: JsonObject; mainRequests: ProviderRequest[]; stmPasses: StmPass[] } = {
     mainRequests: [],
-    stmRequests: [],
+    stmPasses: [],
   };
   const agent = await createAgent({
     model: MODEL,
@@ -222,7 +262,8 @@ async function runScenario(): Promise<Capture> {
       recall,
       compaction: { result: compactResult, entry: compactionEntry },
       contextAfterCompaction,
-      stmRequests: state.stmRequests,
+      stmRequests: state.stmPasses.map((pass) => pass.request),
+      stmPasses: state.stmPasses,
     };
   } finally {
     await agent.dispose();
@@ -235,7 +276,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
  * Replaces random ids with placeholders in order of first appearance: `<prefix>_<uuid>` ids, and the 12-hex memory ids
  * the ledger holds (they hash entry ids).
  */
-function canonical(capture: Capture): Record<string, string> {
+function canonical({ stmPasses: _passes, ...capture }: Capture): Record<string, string> {
   const raw = JSON.stringify(capture);
   const memoryIds = new Set<string>();
   const fold = foldObservationalMemoryLedger(capture.ledger as readonly unknown[]);
@@ -258,7 +299,7 @@ function canonical(capture: Capture): Record<string, string> {
   const text = raw.replace(new RegExp(`\\b([a-z]+)_${UUID}\\b|\\b[a-f0-9]{12}\\b`, "g"), (match, prefix?: string) =>
     prefix ? label(match, prefix) : memoryIds.has(match) ? label(match, "mem") : match,
   );
-  const parsed = JSON.parse(text) as Capture;
+  const parsed = JSON.parse(text) as Omit<Capture, "stmPasses">;
   const pretty = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
   return {
     "ledger.json": pretty(parsed.ledger),
@@ -274,9 +315,12 @@ function canonical(capture: Capture): Record<string, string> {
 
 describe("no links, no recorded events: byte-identical to 0.16.0 (plan 260.2 Task 3)", () => {
   let files: Record<string, string>;
+  let passes: readonly StmPass[];
   beforeAll(async () => {
     setSystemTime(CLOCK);
-    files = canonical(await runScenario());
+    const capture = await runScenario();
+    passes = capture.stmPasses;
+    files = canonical(capture);
     if (CAPTURE) {
       mkdirSync(FIXTURES, { recursive: true });
       for (const [name, text] of Object.entries(files)) writeFileSync(new URL(name, FIXTURES), text);
@@ -305,6 +349,24 @@ describe("no links, no recorded events: byte-identical to 0.16.0 (plan 260.2 Tas
 
   it("no_sources_worker_requests_identical_to_016", () => {
     assert.equal(files["stm-requests.sha256.json"], fixture("stm-requests.sha256.json"));
+  });
+
+  it("stm_requests_since_016_add_one_line_and_one_follow_up", () => {
+    // The closing line itself is checked where each request is captured (`withoutClosingRule`).
+    assert.equal(passes.length, JSON.parse(fixture("stm-requests.sha256.json")).length, "as many passes as 0.16.0 sent requests");
+    assert.ok(passes.some((pass) => pass.calls > 1) && passes.some((pass) => pass.calls === 1), "both kinds of reply are exercised");
+    for (const [index, pass] of passes.entries()) {
+      // A reply of several calls ends the pass as in 0.16.0; a single call is followed by exactly one more request.
+      assert.equal(pass.followUps.length, pass.calls === 1 ? 1 : 0, `pass ${index}: ${pass.calls} call(s)`);
+      for (const messages of pass.followUps) {
+        assert.deepEqual(messages.slice(0, pass.messages.length), pass.messages, "the first request is sent again unchanged");
+        assert.deepEqual(
+          messages.slice(pass.messages.length).map((message) => message.role),
+          ["assistant", "tool"],
+          "then the one call and its result",
+        );
+      }
+    }
   });
 
   it("the_transcript_exercises_every_surface", () => {

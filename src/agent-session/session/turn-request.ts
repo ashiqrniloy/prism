@@ -180,7 +180,9 @@ export async function retryAfterOverflow<T>(
     throw new ContextOverflowError(contextOverflowMessage(counts), counts, overflow.info);
   }
   try {
-    await session.compactOverflow(runId, options, controller.signal, ctx.inputMessages);
+    // The run's input is sent beside the history on its first turn only; later its message must stay in the history.
+    const beside = Array.isArray(last.nextInput) && last.nextInput.length === 0 ? [] : ctx.inputMessages;
+    await session.compactOverflow(runId, options, controller.signal, beside);
   } catch (compactionError) {
     // An abort during recovery propagates (the run appends nothing); only a real compaction
     // failure becomes the terminal overflow error.

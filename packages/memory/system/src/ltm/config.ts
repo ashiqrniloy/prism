@@ -561,9 +561,10 @@ export interface MemoryFabricConfig {
    * Conditioned responses (plan 220 Task 4): learned cue → response triggers, off by default. `true` or an object turns
    * them on: `maxPerTurn` (2) fires per turn, strongest first; `allow` (all three) caps the responses, so
    * `["remind", "suggest"]` turns every approval trigger into a suggestion; `extinctAfter` (5) misses in a row
-   * extinguish a trigger; `window` (3) tool calls after a fire decide its pairing or miss. A `require-approval` trigger
-   * asks through the kernel: on a run with no `HostUi`, or with `interactive: false`, the call is staged and the run
-   * suspends, or the call is denied under `approvals: "deny"`.
+   * extinguish a trigger; `window` (3) tool calls after a fire decide its pairing or miss; `startPairings`
+   * (`false`), set to a number, also shows a call's reminder from the start of each session after that many pairings.
+   * A `require-approval` trigger asks through the kernel: on a run with no `HostUi`, or with `interactive: false`, the
+   * call is staged and the run suspends, or the call is denied under `approvals: "deny"`.
    */
   readonly triggers?: boolean | MemoryFabricTriggersConfig;
   /**
@@ -903,6 +904,7 @@ const fabricConfigSchema: JsonSchema = {
       allow: { type: "array", minItems: 1, items: { enum: [...MEMORY_TRIGGER_RESPONSES] } },
       extinctAfter: { type: "integer", minimum: 1 },
       window: { type: "integer", minimum: 1 },
+      startPairings: { anyOf: [{ const: false }, { type: "integer", minimum: 1 }] },
     }),
     sensitization: flagOrObject({
       turns: { type: "integer", minimum: 1, maximum: 100 },
@@ -1131,6 +1133,7 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "triggers.maxPerTurn",
   "triggers.extinctAfter",
   "triggers.window",
+  "triggers.startPairings",
   "sensitization.turns",
   "delivery.priming.cues.budgetTokens",
   "delivery.priming.cues.maxPerTurn",

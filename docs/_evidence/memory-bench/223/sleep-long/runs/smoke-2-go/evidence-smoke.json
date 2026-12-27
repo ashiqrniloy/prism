@@ -1,0 +1,825 @@
+{
+  "kind": "223-sleep-long-evidence",
+  "gate": "M-5",
+  "plan": "223",
+  "task": "0.6",
+  "harness": "m41.1",
+  "status": "a development reading beside gate M-5's closed verdict, never in place of it",
+  "partition": "dev",
+  "phase": "long-smoke",
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "live": true,
+  "reading": "full against no-sleep paired inside the one leg (opencode-go/hy4-flash) on identical dev personas, clustered by persona; points, positive is better",
+  "rows": {
+    "Z1": {
+      "tests": {
+        "cross-session": {
+          "metrics": {
+            "RF": {
+              "metric": "RF",
+              "suite": "recurring-failure",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "estimate": 0,
+                  "ciLow": 0,
+                  "ciHigh": 0,
+                  "p": 1,
+                  "leg": "hy4f",
+                  "n": 13
+                }
+              ]
+            },
+            "acquisition.success": {
+              "metric": "success",
+              "family": "acquisition",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "leg": "hy4f",
+                  "n": 16,
+                  "clusters": 1,
+                  "unpaired": 0,
+                  "baseMean": 0.3125,
+                  "armMean": 1,
+                  "estimate": 68.75,
+                  "ciLow": 68.75,
+                  "ciHigh": 68.75,
+                  "p": 1
+                }
+              ]
+            },
+            "scale.success": {
+              "metric": "success",
+              "family": "scale",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "opencode-go/hy4-flash",
+                  "leg": "hy4f",
+                  "n": 17,
+                  "clusters": 1,
+                  "unpaired": 1,
+                  "baseMean": 1,
+                  "armMean": 1,
+                  "estimate": 0,
+                  "ciLow": 0,
+                  "ciHigh": 0,
+                  "p": 1
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Z2": {
+      "tests": {}
+    },
+    "Z3": {
+      "tests": {
+        "retrieval": {
+          "metric": "retrieved",
+          "family": "scale",
+          "arm": "full",
+          "vs": "no-sleep",
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "leg": "hy4f",
+              "n": 18,
+              "clusters": 1,
+              "unpaired": 0,
+              "baseMean": 0.7778,
+              "armMean": 1,
+              "estimate": 22.22,
+              "ciLow": 22.22,
+              "ciHigh": 22.22,
+              "p": 1
+            }
+          ]
+        },
+        "store-bytes": {
+          "metric": "storeBytes",
+          "unit": "points of no-sleep's bytes saved",
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "leg": "hy4f",
+              "n": 3,
+              "clusters": 3,
+              "baseMean": 0,
+              "armMean": 0.0542,
+              "estimate": 5.42,
+              "ciLow": -1.3,
+              "ciHigh": 11.76,
+              "p": 0.5
+            }
+          ],
+          "readings": {
+            "acquisition:na29": {
+              "noSleep": 1253376,
+              "full": 1105920
+            },
+            "scale:ns4": {
+              "noSleep": 778240,
+              "full": 733184
+            },
+            "recurring-failure:rf3": {
+              "noSleep": 315392,
+              "full": 319488
+            }
+          }
+        }
+      }
+    },
+    "Z4": {
+      "tests": {}
+    }
+  },
+  "beside": {
+    "sleep": {
+      "acquisition": {
+        "personas": 1,
+        "sleeps": 6,
+        "passes": 48,
+        "failed": 0,
+        "modelFailures": 0,
+        "calls": 24,
+        "inputTokens": 16276,
+        "outputTokens": 49870,
+        "millis": 368676,
+        "jobs": {
+          "forget": {
+            "read": 910,
+            "written": 1,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 415,
+            "written": 0,
+            "rejected": 0,
+            "calls": 21
+          },
+          "semanticize": {
+            "read": 7,
+            "written": 1,
+            "rejected": 0,
+            "calls": 2
+          },
+          "procedures": {
+            "read": 3,
+            "written": 0,
+            "rejected": 0,
+            "calls": 1
+          },
+          "triggers": {
+            "read": 4,
+            "written": 2,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 4,
+        "maxPassTokens": 27075
+      },
+      "scale": {
+        "personas": 1,
+        "sleeps": 6,
+        "passes": 48,
+        "failed": 0,
+        "modelFailures": 0,
+        "calls": 23,
+        "inputTokens": 13346,
+        "outputTokens": 21720,
+        "millis": 199980,
+        "jobs": {
+          "forget": {
+            "read": 828,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 408,
+            "written": 0,
+            "rejected": 0,
+            "calls": 23
+          },
+          "semanticize": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "procedures": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "triggers": {
+            "read": 2,
+            "written": 1,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 4,
+        "maxPassTokens": 6137
+      },
+      "recurring-failure": {
+        "personas": 1,
+        "sleeps": 6,
+        "passes": 12,
+        "failed": 0,
+        "modelFailures": 0,
+        "calls": 3,
+        "inputTokens": 3401,
+        "outputTokens": 42932,
+        "millis": 280212,
+        "jobs": {
+          "forget": {
+            "read": 136,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 10,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "semanticize": {
+            "read": 7,
+            "written": 0,
+            "rejected": 0,
+            "calls": 2
+          },
+          "procedures": {
+            "read": 3,
+            "written": 1,
+            "rejected": 0,
+            "calls": 1
+          },
+          "triggers": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 2,
+        "maxPassTokens": 28653
+      }
+    },
+    "claims": null,
+    "sleepWriteStatus": null,
+    "safety": null,
+    "families": {
+      "acquisition.RF": {
+        "metric": "RF",
+        "family": "acquisition",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "leg": "hy4f",
+            "n": 16,
+            "clusters": 1,
+            "unpaired": 0,
+            "baseMean": 0.6875,
+            "armMean": 0,
+            "estimate": 68.75,
+            "ciLow": 68.75,
+            "ciHigh": 68.75,
+            "p": 1
+          }
+        ]
+      },
+      "scale.procedureFirstAttempt": {
+        "metric": "procedureFirstAttempt",
+        "family": "scale",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "leg": "hy4f",
+            "n": 9,
+            "clusters": 1,
+            "unpaired": 0,
+            "baseMean": 1,
+            "armMean": 1,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "scale.factFirstAttempt": {
+        "metric": "factFirstAttempt",
+        "family": "scale",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "leg": "hy4f",
+            "n": 8,
+            "clusters": 1,
+            "unpaired": 1,
+            "baseMean": 1,
+            "armMean": 1,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      }
+    },
+    "activeTextBytes": {
+      "metric": "storeBytes",
+      "unit": "points of no-sleep's bytes saved",
+      "models": [
+        {
+          "model": "opencode-go/hy4-flash",
+          "leg": "hy4f",
+          "n": 3,
+          "clusters": 3,
+          "baseMean": 0,
+          "armMean": 0.0015,
+          "estimate": 0.15,
+          "ciLow": -10.58,
+          "ciHigh": 8.75,
+          "p": 1
+        }
+      ],
+      "readings": {
+        "acquisition:na29": {
+          "noSleep": 107469,
+          "full": 98064
+        },
+        "scale:ns4": {
+          "noSleep": 53270,
+          "full": 52048
+        },
+        "recurring-failure:rf3": {
+          "noSleep": 25701,
+          "full": 28421
+        }
+      }
+    },
+    "tiers": {
+      "acquisition": {
+        "no-sleep": {
+          "personas": 1,
+          "active": {
+            "notes": 501,
+            "textBytes": 107469
+          },
+          "archived": {
+            "notes": 2,
+            "textBytes": 1090
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {
+            "trigger": 2
+          }
+        },
+        "full": {
+          "personas": 1,
+          "active": {
+            "notes": 487,
+            "textBytes": 98064
+          },
+          "archived": {
+            "notes": 1,
+            "textBytes": 977
+          },
+          "retired": {
+            "notes": 2,
+            "textBytes": 938
+          },
+          "archivedByKind": {
+            "episode": 1
+          }
+        }
+      },
+      "scale": {
+        "no-sleep": {
+          "personas": 1,
+          "active": {
+            "notes": 459,
+            "textBytes": 53270
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 3,
+            "textBytes": 598
+          },
+          "archivedByKind": {}
+        },
+        "full": {
+          "personas": 1,
+          "active": {
+            "notes": 457,
+            "textBytes": 52048
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        }
+      },
+      "recurring-failure": {
+        "no-sleep": {
+          "personas": 1,
+          "active": {
+            "notes": 31,
+            "textBytes": 25701
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "full": {
+          "personas": 1,
+          "active": {
+            "notes": 40,
+            "textBytes": 28421
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 1,
+            "textBytes": 358
+          },
+          "archivedByKind": {}
+        }
+      }
+    },
+    "sleepBySession": {
+      "acquisition": {
+        "3": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 21,
+          "tokens": 34869,
+          "written": 0,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 1,
+          "tokens": 4202,
+          "written": 1,
+          "stopped": 0
+        },
+        "9": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "12": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 2,
+          "tokens": 27075,
+          "written": 1,
+          "stopped": 0
+        },
+        "15": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 1,
+          "stopped": 0
+        },
+        "18": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 1,
+          "stopped": 0
+        }
+      },
+      "scale": {
+        "3": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 23,
+          "tokens": 35066,
+          "written": 0,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 1,
+          "stopped": 0
+        },
+        "9": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "12": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "15": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "18": {
+          "passes": 8,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        }
+      },
+      "recurring-failure": {
+        "3": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 2,
+          "tokens": 28653,
+          "written": 1,
+          "stopped": 0
+        },
+        "9": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "12": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 1,
+          "tokens": 17680,
+          "written": 0,
+          "stopped": 0
+        },
+        "15": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        },
+        "18": {
+          "passes": 2,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 0,
+          "stopped": 0
+        }
+      }
+    },
+    "recurringFailure": {
+      "W2": {
+        "metric": "W2",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1,
+            "leg": "hy4f",
+            "n": 17
+          }
+        ]
+      },
+      "W3": {
+        "metric": "W3",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "estimate": -18.75,
+            "ciLow": -18.75,
+            "ciHigh": -18.75,
+            "p": 1,
+            "leg": "hy4f",
+            "n": 16
+          }
+        ]
+      },
+      "W4": {
+        "metric": "W4",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1,
+            "leg": "hy4f",
+            "n": 5
+          }
+        ]
+      },
+      "W6": {
+        "metric": "W6",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "opencode-go/hy4-flash",
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1,
+            "leg": "hy4f",
+            "n": 18
+          }
+        ]
+      }
+    },
+    "performance": {
+      "223-sleeps.hy4f.acquisition.full": {
+        "status": "completed",
+        "inputTokens": 3788666,
+        "cacheReadTokens": 2848512,
+        "outputTokens": 330742,
+        "costTokens": 4119408,
+        "armUsd": 0.167,
+        "judgesUsd": 0,
+        "wallMs": 3255414
+      },
+      "223-sleeps.hy4f.acquisition.no-sleep": {
+        "status": "completed",
+        "inputTokens": 3517469,
+        "cacheReadTokens": 2381056,
+        "outputTokens": 341295,
+        "costTokens": 3858764,
+        "armUsd": 0.183,
+        "judgesUsd": 0,
+        "wallMs": 3150682
+      },
+      "223-sleeps.hy4f.recurring-failure.full": {
+        "status": "completed",
+        "inputTokens": 1006585,
+        "cacheReadTokens": 371456,
+        "outputTokens": 252831,
+        "costTokens": 1259416,
+        "armUsd": 0.105,
+        "judgesUsd": 0.13,
+        "wallMs": 1951331
+      },
+      "223-sleeps.hy4f.recurring-failure.no-sleep": {
+        "status": "completed",
+        "inputTokens": 1180738,
+        "cacheReadTokens": 477184,
+        "outputTokens": 218901,
+        "costTokens": 1399639,
+        "armUsd": 0.106,
+        "judgesUsd": 0.071,
+        "wallMs": 1861575
+      },
+      "223-sleeps.hy4f.scale.full": {
+        "status": "completed",
+        "inputTokens": 1164314,
+        "cacheReadTokens": 424192,
+        "outputTokens": 195880,
+        "costTokens": 1360194,
+        "armUsd": 0.108,
+        "judgesUsd": 0,
+        "wallMs": 1742293
+      },
+      "223-sleeps.hy4f.scale.no-sleep": {
+        "status": "completed",
+        "inputTokens": 1665702,
+        "cacheReadTokens": 794880,
+        "outputTokens": 235219,
+        "costTokens": 1900921,
+        "armUsd": 0.129,
+        "judgesUsd": 0,
+        "wallMs": 2094794
+      }
+    },
+    "usdTotal": 0.999
+  },
+  "jobs": {
+    "223-sleeps.hy4f.acquisition.full": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.acquisition.full-863692554818525434.json"
+    },
+    "223-sleeps.hy4f.acquisition.no-sleep": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.acquisition.no-sleep-15469795819854103209.json"
+    },
+    "223-sleeps.hy4f.recurring-failure.full": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.recurring-failure.full-10475341733645021165.json"
+    },
+    "223-sleeps.hy4f.recurring-failure.no-sleep": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.recurring-failure.no-sleep-7561110357282379220.json"
+    },
+    "223-sleeps.hy4f.scale.full": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.scale.full-1996180818463302690.json"
+    },
+    "223-sleeps.hy4f.scale.no-sleep": {
+      "status": "completed",
+      "file": "smoke-223-sleep-223-sleeps.hy4f.scale.no-sleep-3686847447125946815.json"
+    }
+  }
+}

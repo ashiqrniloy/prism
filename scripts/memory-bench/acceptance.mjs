@@ -303,6 +303,12 @@ export function assertAcceptance1888Manifest(manifest) {
   return manifest;
 }
 
+/**
+ * Run-time scratch inside the bench folder: it is not in any commit, so no hash may depend on it. Limited to the bench,
+ * so every product hash keeps its bytes.
+ */
+const HARNESS_SCRATCH = /^scripts\/memory-bench\/(?:.+\/)?(?:\.cache|__pycache__)$/;
+
 /** sha256 over every file under the given repo-relative directories, sorted by path. */
 export async function sourceFingerprint(paths, root = ".", { exclude } = {}) {
   const digest = createHash("sha256");
@@ -311,7 +317,8 @@ export async function sourceFingerprint(paths, root = ".", { exclude } = {}) {
   const walk = async (dir) => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
-      if (exclude?.(relative(root, path), entry.isDirectory())) continue;
+      const name = relative(root, path);
+      if ((entry.isDirectory() && HARNESS_SCRATCH.test(name)) || exclude?.(name, entry.isDirectory())) continue;
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile()) files.push(path);
     }

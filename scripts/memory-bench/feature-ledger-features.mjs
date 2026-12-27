@@ -1145,7 +1145,8 @@ export const FEATURES = [
     cost: {
       modelCalls: "0 (one metadata scan and one text read of the project and user scopes per write version)",
       writes: "one counter patch per decided fire; extinction and revival are the same patch",
-      tokens: "one tail line per fire, at most triggers.maxPerTurn (2) per turn",
+      tokens:
+        "one tail line per fire, at most triggers.maxPerTurn (2) per turn; with triggers.startPairings set (off by default), at most as many proven reminders on every turn",
     },
     roles: ["accuracy"],
     evidence: [],
@@ -1153,6 +1154,7 @@ export const FEATURES = [
       t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "require_approval_trigger_returns_ask_only"),
       t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "trigger_cannot_allow_deny_rewrite_or_respond"),
       t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "misses_extinguish_and_pairing_revives"),
+      t("packages/memory/system/src/ltm/__tests__/triggers.test.ts", "proven_reminder_shows_from_session_start"),
     ],
     status: "unmeasured",
     statusBasis: "No row yet: gate M-4 (plan 220 Task 8) measures conditioned responses (row L2).",
@@ -1656,12 +1658,12 @@ export const FEATURES = [
     ],
     commands: ["memory:sleep"],
     defaultText:
-      "off; on: every job (forget, conflicts, semanticize, procedures, triggers, skills), maxModelCalls 40, maxMillis 600000, the agent's model; semanticize and procedures minEpisodes 3, maxClustersPerRun 8; triggers minPairings 2 (needs ltm.triggers)",
+      "off; on: every job (forget, conflicts, semanticize, procedures, triggers, skills, pack), maxModelCalls 40, maxMillis 600000, the agent's model; semanticize and procedures minEpisodes 3, maxClustersPerRun 8; triggers minPairings 2 (needs ltm.triggers)",
     cost: {
       modelCalls:
-        "0 for the forget, triggers and skills jobs and for duplicates; 1 per batch of up to 8 conflicting pairs; 1 per qualifying episode cluster for semanticize and for procedures, at most 8 each per scope; at most sleep.maxModelCalls per run",
+        "0 for the forget, triggers, skills and pack jobs and for duplicates; 1 per batch of up to 8 conflicting pairs; 1 per qualifying episode cluster for semanticize and for procedures, at most 8 each per scope; at most sleep.maxModelCalls per run",
       writes:
-        "one cursor mark per job per scope; up to 2 candidate notes per semanticized cluster; 1 candidate procedure per procedure cluster; up to 16 candidate triggers per scope",
+        "one cursor mark per job per scope; up to 2 candidate notes per semanticized cluster; 1 candidate procedure per procedure cluster; up to 16 candidate triggers per scope; pack rewrites each plain note once in fewer bytes and one mark per scope",
       tokens: "0",
     },
     roles: ["cost"],
@@ -1679,10 +1681,12 @@ export const FEATURES = [
       t("packages/memory/system/src/sleep/__tests__/procedures.test.ts", "existing_procedure_superseded_with_lineage"),
       t("packages/memory/system/src/sleep/__tests__/triggers.test.ts", "recurring_failure_after_cue_yields_remind_trigger_without_call"),
       t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "sleep_lists_skill_proposals_without_session"),
+      t("packages/memory/system/src/sleep/__tests__/pack.test.ts", "sleep_packs_and_recall_is_unchanged"),
+      t("packages/memory/system/src/sleep/__tests__/pack.test.ts", "pack_stops_at_the_deadline_and_resumes"),
     ],
     status: "unmeasured",
     statusBasis:
-      "Plan 221 Task 2 built the runner and the forget job, Task 3 the conflicts job, Task 4 the semanticize job, Task 5 the procedures, triggers and skills jobs; gate M-5 (plan 221 Task 7) measures Sleep (rows Z1-Z4).",
+      "Plan 221 Task 2 built the runner and the forget job, Task 3 the conflicts job, Task 4 the semanticize job, Task 5 the procedures, triggers and skills jobs, plan 223.1 Task 5 the pack job; gate M-5 (plan 221 Task 7) measures Sleep (rows Z1-Z4).",
   },
   {
     id: "om.task-state",
@@ -1756,6 +1760,40 @@ export const FEATURES = [
     status: "unmeasured",
     statusBasis:
       "Plan 218 Task 1 landed the mechanism; gate M-2, which was to measure WM with the scope, was dropped with working memory (plan 218.4).",
+  },
+  {
+    id: "om.linked-sources",
+    group: "om",
+    name: "Linked sessions, recorded host events and host-run recall (plan 260.2): `memory:session:link|observe|record|recall`",
+    owner: OM,
+    config: [
+      "om:sources",
+      "om:sources.maxLinks",
+      "om:sources.maxEntriesPerPass",
+      "om:sources.maxBytesPerPass",
+      "om:sources.labelBytes",
+      "om:sources.eventTextBytes",
+      "om:sources.maxPendingEvents",
+    ],
+    commands: ["memory:session:link", "memory:session:observe", "memory:session:record", "memory:session:recall"],
+    defaultText: "nothing linked, nothing recorded: no model call and no write; the bounds apply once a host links or records",
+    cost: {
+      modelCalls: "one STM pass per batch of linked entries or events",
+      writes: "1 ledger record per batch",
+      tokens: "at most sources.maxBytesPerPass of linked text per pass",
+    },
+    roles: ["accuracy", "safety"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/session/__tests__/linked-sessions.test.ts", "unlinked_session_never_read"),
+      t(
+        "packages/memory/system/src/session/__tests__/linked-sessions.test.ts",
+        "a_note_resting_on_a_refused_linked_entry_or_event_is_flagged",
+      ),
+      t("packages/memory/system/src/session/__tests__/recorded-events.test.ts", "record_text_redacted"),
+    ],
+    status: "unmeasured",
+    statusBasis: "Host-driven and unit-tested; no benchmark links a session or records an event.",
   },
   {
     id: "om.pinned-context",
@@ -2320,6 +2358,8 @@ export const POST_210_CANDIDATES = Object.freeze({
   "om.episode-scope": "stm.scope-blind",
   // Plan 221 Task 2: unit-tested in `sleep/__tests__/sleep.test.ts`; plan 221 Task 6 adds the `sleep` probe group.
   "om.sleep": null,
+  // Plan 260.2: unit-tested in `session/__tests__/{linked-sessions,recorded-events,host-recall}.test.ts`; no bench arm links a session.
+  "om.linked-sources": null,
   // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.
   "retrieval.query-cues": null,
   // Plan 219.1 Task 6: unit-tested in `ltm/retrieval/__tests__/association.test.ts`; gate M-T's RT-association arm measures it.

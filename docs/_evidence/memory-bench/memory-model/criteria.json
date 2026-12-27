@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "memoryModelCriteriaHash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -331,6 +331,26 @@
       "kind": "owner-decision",
       "decision": "m41PersonaPairedSensitization",
       "reason": "owner decision m41PersonaPairedSensitization (plan 220.1 Task 12): N2 pairs persona means of testAfterEdit (pairBy persona) instead of sessions; gate M-4.1 run 1 opened a test-after-edit window in almost no session shared by +triggers and +triggers-nosens (1 pair). No threshold, test kind, comparator, partition or fixture changes; the run reports keep pinning 8fcfc243 (the data is unchanged, only the reading)"
+    },
+    {
+      "previousHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+      "hash": "e9c4fa00def96c695fc5221fe8219fa4f2858affda92d695e53d216823260e9d",
+      "plan": "223.1",
+      "task": 7,
+      "date": "2026-12-26",
+      "kind": "owner-decision",
+      "decision": "sleepShrinksStore",
+      "reason": "owner decision sleepShrinksStore (plan 223.1 Task 7): Z3 asks Sleep to save at least 10% of the used bytes on recurring and W1-W4 stores and to add none on scale, both stores in one layout; row Z5 asks for identical answers and records packed and unpacked; Z1 and Z2 are reported, not required. Gate M-5 stays closed on the rows it ran on; its Z3 miss stands."
+    },
+    {
+      "previousHash": "e9c4fa00def96c695fc5221fe8219fa4f2858affda92d695e53d216823260e9d",
+      "hash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
+      "plan": "223.1",
+      "task": 7,
+      "date": "2026-12-26",
+      "kind": "owner-decision",
+      "decision": "sleepNoDropAtGateA",
+      "reason": "owner decision sleepNoDropAtGateA (plan 223.1 Task 7): at gate A, Z1 decides again as a no-regression test against no-sleep (new test kind noneRegress: every metric non-inferior at 2 points, no gain needed; missing never passes). Gate M-5 and the reported-only reading of Z1 and Z2 there are unchanged."
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

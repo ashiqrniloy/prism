@@ -76,6 +76,8 @@ const WIRE_CODE_FAILURE_CLASSES: Readonly<Record<string, ProviderFailureClass>> 
   overloaded_error: "transient",
   api_error: "transient",
   server_error: "transient",
+  // Sent inside a 200 stream, before any output (measured, plan 223 Task 1).
+  server_is_overloaded: "transient",
 };
 
 /**

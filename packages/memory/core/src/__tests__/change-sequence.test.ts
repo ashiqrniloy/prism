@@ -98,3 +98,24 @@ test("markdown_store_marks_survive_reopen", async () => {
   closers.push(() => second.close());
   expect(await second.vectorStore.scopeMarks!.get(key)).toEqual({ changes: 9 });
 });
+
+test("a_markdown_store_does_not_put_another_stores_mark_back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "prism-marks-two-"));
+  dirs.push(dir);
+  const key = { tenantId: "t", resourceId: "r", name: "memory.sleep" };
+  const seed = await createMarkdownMemoryStores({ root: dir, dimensions: 2 });
+  await seed.vectorStore.scopeMarks!.set(key, { changes: 1 });
+  await seed.close();
+  const a = await createMarkdownMemoryStores({ root: dir, dimensions: 2 });
+  closers.push(() => a.close());
+  const b = await createMarkdownMemoryStores({ root: dir, dimensions: 2 });
+  closers.push(() => b.close());
+  await b.vectorStore.scopeMarks!.set(key, { changes: 2 });
+  // Neither another mark nor any other write of the same state file brings back the value `a` read when it opened.
+  await a.vectorStore.scopeMarks!.set({ ...key, name: "memory.sleep.pack" }, { packed: 1 });
+  expect(await b.vectorStore.scopeMarks!.get(key)).toEqual({ changes: 2 });
+  await b.vectorStore.scopeMarks!.set(key, { changes: 3 });
+  await a.vectorStore.invalidate!(scope, [{ id: "a", reason: "forgotten", at: "2026-12-17T00:00:00.000Z" }]);
+  expect(await b.vectorStore.scopeMarks!.get(key)).toEqual({ changes: 3 });
+  expect(await b.vectorStore.scopeMarks!.get({ ...key, name: "memory.sleep.pack" })).toEqual({ packed: 1 });
+});

@@ -176,6 +176,8 @@ export interface MemoryWorkerLoopOptions extends MemoryWorkerLimitOptions {
    * End the loop after a turn whose tool calls all ran without an error result, an `{ ok: false }` value or a
    * `warning` (none refused) and whose reply did not stop on the output limit, instead of asking the model again. A recording worker's next turn after a clean
    * turn is almost always a closing reply with no call (plan 217 Task 6: a third of the STM worker's input).
+   * A turn with a single call never ends the loop: some models send one call per reply, so more may follow (plan 223
+   * Task 0.6: Nemotron 3 Super's STM passes ended on the request, before any outcome).
    * Default `false`.
    */
   readonly endAfterCleanTurn?: boolean;
@@ -339,7 +341,7 @@ export async function runMemoryWorkerLoop(options: MemoryWorkerLoopOptions): Pro
     }
     // Past the total limit nothing more can run: the calls within the limits keep their effect and the loop ends.
     if (refuse && totalCalls >= limits.maxToolCalls) return { endedAtOutputCap: false };
-    if ((options.endAfterCleanTurn && clean) || options.shouldStopAfterTurn?.()) return { endedAtOutputCap: false };
+    if ((options.endAfterCleanTurn && clean && calls.length > 1) || options.shouldStopAfterTurn?.()) return { endedAtOutputCap: false };
   }
   return { endedAtOutputCap: false };
 }

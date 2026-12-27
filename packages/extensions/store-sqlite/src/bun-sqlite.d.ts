@@ -17,8 +17,10 @@ declare module "bun:sqlite" {
       run(...params: Params): { changes: number; lastInsertRowid: number | bigint };
       get(...params: Params): T | null;
       all(...params: Params): T[];
+      iterate(...params: Params): IterableIterator<T>;
     };
     transaction<F extends (...args: any[]) => any>(fn: F): F & { immediate: F };
+    serialize(name?: string): Buffer;
     close(): void;
   }
   export { Database, Statement };

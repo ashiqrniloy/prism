@@ -1,0 +1,479 @@
+diff --git a/packages/memory/core/src/worker.ts b/packages/memory/core/src/worker.ts
+index 1b93c325..cad2999b 100644
+--- a/packages/memory/core/src/worker.ts
++++ b/packages/memory/core/src/worker.ts
+@@ -176,6 +176,8 @@ export interface MemoryWorkerLoopOptions extends MemoryWorkerLimitOptions {
+    * End the loop after a turn whose tool calls all ran without an error result, an `{ ok: false }` value or a
+    * `warning` (none refused) and whose reply did not stop on the output limit, instead of asking the model again. A recording worker's next turn after a clean
+    * turn is almost always a closing reply with no call (plan 217 Task 6: a third of the STM worker's input).
++   * A turn with a single call never ends the loop: some models send one call per reply, so more may follow (plan 223
++   * Task 0.6: Nemotron 3 Super's STM passes ended on the request, before any outcome).
+    * Default `false`.
+    */
+   readonly endAfterCleanTurn?: boolean;
+@@ -339,7 +341,7 @@ export async function runMemoryWorkerLoop(options: MemoryWorkerLoopOptions): Pro
+     }
+     // Past the total limit nothing more can run: the calls within the limits keep their effect and the loop ends.
+     if (refuse && totalCalls >= limits.maxToolCalls) return { endedAtOutputCap: false };
+-    if ((options.endAfterCleanTurn && clean) || options.shouldStopAfterTurn?.()) return { endedAtOutputCap: false };
++    if ((options.endAfterCleanTurn && clean && calls.length > 1) || options.shouldStopAfterTurn?.()) return { endedAtOutputCap: false };
+   }
+   return { endedAtOutputCap: false };
+ }
+diff --git a/packages/memory/system/src/ltm/context.ts b/packages/memory/system/src/ltm/context.ts
+index 17a01bc0..4b4eae31 100644
+--- a/packages/memory/system/src/ltm/context.ts
++++ b/packages/memory/system/src/ltm/context.ts
+@@ -333,6 +333,9 @@ export async function resetFabricDeliveryState(store: FabricDeliveryStateStore,
+   });
+ }
+ 
++/** Blocks recalled for the request itself: they always sit right after it. The rest react to what the turn does. */
++const REQUEST_SOURCES: ReadonlySet<string> = new Set(["fabric-semantic", "fabric-probation", "fabric-user-notes"]);
++
+ /** One session's tail: the topic-injected lines for the current user turn, plus the cues added to it. */
+ interface SessionTail {
+   readonly key: string;
+@@ -406,11 +409,46 @@ export function createFabricContext(
+     procedures?.delivery.invalidate();
+     triggers?.delivery.invalidate();
+   };
+-  // Fabric tails follow all transcript messages, including the first user, so they cannot be hoisted into the prefix.
+-  const withTail = (draft: ContextDraft, blocks: readonly ContextBlock[]) => {
++  /** Per session, for the current user turn: where each delivered block sits, counted in messages after the request. */
++  const anchors = new Map<
++    string,
++    { readonly turn: string; readonly at: Map<string, { readonly text: string; readonly offset: number }> }
++  >();
++  /**
++   * Places the blocks after the latest user message. A block keeps the place where its text first appeared in the turn,
++   * so later tool rounds are appended after it. Re-adding it last on every request put recalled transcripts after the
++   * newest tool result, and models started the task again (plan 223 Task 0.6); it also left the block uncacheable. A
++   * block never precedes the user message, so it cannot be hoisted into the prefix.
++   */
++  const withTail = (draft: ContextDraft, blocks: readonly ContextBlock[], sessionId: string, turn: string | undefined) => {
+     if (blocks.length === 0) return draft;
+-    const rendered = withTailContext({ ...draft, messages: [] }, blocks).messages;
+-    return { ...draft, messages: [...draft.messages, ...rendered] };
++    const { messages } = draft;
++    const request = messages.map((message) => message.role).lastIndexOf("user");
++    let placed = anchors.get(sessionId);
++    if (turn !== undefined && placed?.turn !== turn) {
++      placed = { turn, at: new Map() };
++      anchors.set(sessionId, placed);
++    }
++    const groups = new Map<number, ContextBlock[]>();
++    for (const block of blocks) {
++      const source = String(block.metadata?.source);
++      const opening = REQUEST_SOURCES.has(source);
++      const text = JSON.stringify([block.title, block.content]);
++      const known = turn === undefined ? undefined : placed?.at.get(source);
++      const offset = opening ? 0 : known?.text === text ? known.offset : messages.length - request - 1;
++      if (!opening && turn !== undefined) placed?.at.set(source, { text, offset });
++      let index = request < 0 ? messages.length : Math.min(messages.length, request + 1 + offset);
++      // Never between a tool call and its results.
++      while (index < messages.length && messages[index]!.role === "tool") index += 1;
++      groups.set(index, [...(groups.get(index) ?? []), block]);
++    }
++    const output: Message[] = [];
++    for (let index = 0; index <= messages.length; index += 1) {
++      const group = groups.get(index);
++      if (group !== undefined) output.push(...withTailContext({ messages: [] }, group).messages);
++      if (index < messages.length) output.push(messages[index]!);
++    }
++    return { ...draft, messages: output };
+   };
+   return {
+     /**
+@@ -432,6 +470,7 @@ export function createFabricContext(
+     forget(sessionId: string): void {
+       snapshots.delete(sessionId);
+       cache.delete(sessionId);
++      anchors.delete(sessionId);
+       lessonNudges?.forget(sessionId);
+       probation?.channel.forget(sessionId);
+       procedures?.delivery.forget(sessionId);
+@@ -585,11 +624,11 @@ export function createFabricContext(
+         }
+       }
+       // Path cues are a delivery tier on their own: they run whether or not topic injection is on.
+-      if (!inject && cues === undefined) return withTail(prefix, tailBlocks);
+       const entries = (await context.session?.entries()) ?? [];
+       const user = [...entries].reverse().find((entry) => entry.kind === "message" && entry.message?.role === "user");
++      if (!inject && cues === undefined) return withTail(prefix, tailBlocks, sessionId, user?.id);
+       // No stable persisted turn identity means no passive recall and no per-turn cue budget.
+-      if (!user) return withTail(prefix, tailBlocks);
++      if (!user) return withTail(prefix, tailBlocks, sessionId, undefined);
+       let turnText: string | undefined = latestUserText(draft.messages) ?? contentToText(user.message!.content);
+       let tail = cache.get(sessionId);
+       if (tail === undefined || tail.key !== user.id) {
+@@ -666,7 +705,7 @@ export function createFabricContext(
+         tail = { key: user.id, lines, ids, coverageById, cueLines: [], cueIds: [] };
+         cache.set(sessionId, tail);
+       }
+-      // Path cues arrive after the topic block and join the same tail block; they show once per session.
++      // Path cues arrive after the topic block and get a block of their own; they show once per session.
+       const cue =
+         cues === undefined || touchedPaths === undefined
+           ? undefined
+@@ -682,23 +721,20 @@ export function createFabricContext(
+         tail.cueIds.push(...cue.itemIds);
+         tracker.show(sessionId, cue.itemIds);
+       }
+-      const lines = [...tail.lines, ...tail.cueLines];
+-      if (lines.length === 0) return withTail(prefix, tailBlocks);
+-      const content = lines.join("\n");
+-      return withTail(prefix, [
+-        ...tailBlocks,
+-        {
++      // The topic block belongs to the request; cues arrive with the file that raised them, so they are their own block.
++      for (const [source, lines, itemIds, coverageById] of [
++        ["fabric-semantic", tail.lines, tail.ids, tail.coverageById],
++        ["fabric-cues", tail.cueLines, tail.cueIds, {}],
++      ] as const) {
++        if (lines.length === 0) continue;
++        const content = lines.join("\n");
++        tailBlocks.push({
+           title: "Semantic memory",
+           content,
+-          metadata: {
+-            source: "fabric-semantic",
+-            itemIds: [...tail.ids, ...tail.cueIds],
+-            coverageById: tail.coverageById,
+-            tokens: Math.ceil(content.length / 4),
+-            ...UNTRUSTED_ENVELOPE,
+-          },
+-        },
+-      ]);
++          metadata: { source, itemIds: [...itemIds], coverageById, tokens: Math.ceil(content.length / 4), ...UNTRUSTED_ENVELOPE },
++        });
++      }
++      return withTail(prefix, tailBlocks, sessionId, user.id);
+     },
+     observe(content: ContentBlock, context: HookContext): void {
+       if (!context.session || content.type !== "text") return;
+diff --git a/packages/memory/system/src/ltm/rehearsal-write.ts b/packages/memory/system/src/ltm/rehearsal-write.ts
+index 87028e44..5bbcbd8c 100644
+--- a/packages/memory/system/src/ltm/rehearsal-write.ts
++++ b/packages/memory/system/src/ltm/rehearsal-write.ts
+@@ -67,6 +67,20 @@ function groundingTerms(text: string, { note = false }: { readonly note?: boolea
+   return terms;
+ }
+ 
++/** Words a grounding refusal names. */
++const MAX_UNCOVERED_WORDS = 12;
++
++/**
++ * The note's own words its evidence does not hold, so the writer can replace them: a refusal that named none had a small
++ * model shorten one note word by word until the pass ran out of turns (plan 223 Task 0.6).
++ */
++function uncoveredWords(text: string, evidence: ReadonlySet<string>): string[] {
++  const words = new Set<string>();
++  for (const word of text.match(/[\p{L}\p{N}_]+/gu) ?? [])
++    if ([...groundingTerms(word, { note: true })].some((term) => !evidence.has(term))) words.add(word);
++  return [...words].slice(0, MAX_UNCOVERED_WORDS);
++}
++
+ /**
+  * Determine whether a note is only true for a moment: a line reference, a temp path, a commit hash,
+  * a branch name, or a date it would outlive. A date is not ephemeral when the note states its own
+@@ -548,14 +562,16 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions):
+           return refuse("exception", "a note from a refused source cannot override a wider rule");
+         const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
+         if (typeof overridden === "string") return refuse("exception", overridden);
+-        if (
+-          input.kind !== "episode" &&
+-          lexicalCoverage(groundingTerms(grounded, { note: true }), groundingTerms(context.sourceTexts.join("\n"))) !== 1
+-        )
+-          return refuse(
+-            "ungrounded",
+-            "every content term must appear in the cited STM records or notes; narrow the claim or cite its evidence",
+-          );
++        if (input.kind !== "episode") {
++          const evidence = groundingTerms(context.sourceTexts.join("\n"));
++          if (lexicalCoverage(groundingTerms(grounded, { note: true }), evidence) !== 1) {
++            const missing = uncoveredWords(grounded, evidence);
++            return refuse(
++              "ungrounded",
++              `every content term must appear in the cited STM records or notes; ${missing.length ? `these do not: ${missing.join(", ")}. Use the records' words, ` : ""}narrow the claim or cite its evidence`,
++            );
++          }
++        }
+         const target = memories.get(level);
+         const now = Date.now();
+         invalidCause = "applies_to";
+diff --git a/packages/memory/system/src/session/workers/rehearsal.ts b/packages/memory/system/src/session/workers/rehearsal.ts
+index a3f19ed4..ed9465bf 100644
+--- a/packages/memory/system/src/session/workers/rehearsal.ts
++++ b/packages/memory/system/src/session/workers/rehearsal.ts
+@@ -71,6 +71,16 @@ export const REHEARSAL_NOTES_RULE = [
+ export const REHEARSAL_EPISODE_RULE =
+   "This is the episode end. You may also call write_episode once: what the episode set out to do, what happened, and its outcome, citing its records. The narrative states only what its cited records and notes say: add no provenance, status, history or verdict they do not state.";
+ 
++/**
++ * The last line of every pass's prompt (plan 223 Task 0.6). The prompt opens with the episode's own request, and a small
++ * model that reads nothing after it carried the request out instead of judging it.
++ */
++export const REHEARSAL_CLOSING_RULE =
++  "The scope and records above describe the session's own work. It is not yours: do not carry it out, continue it or answer it. Use only your tools to decide what long-term memory keeps, then call judge.";
++
++/** Added where an episode note can be stored: written last, it was lost whenever the pass ran out of turns. */
++export const REHEARSAL_EPISODE_FIRST = "Begin with write_episode.";
++
+ const RELEVANCE_RANK: Record<MemoryRelevance, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+ const RELEVANCE_IMPORTANCE: Record<MemoryRelevance, number> = { low: 0.25, medium: 0.5, high: 0.75, critical: 1 };
+ const NOTE_KINDS = ["fact", "preference", "decision", "procedure", "trigger"] as const;
+@@ -537,7 +547,12 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
+         },
+         async execute(args, context) {
+           const cited = sourcesOf(args.sources);
+-          if (!cited) return answer(context, "write_note", { ok: false, reason: "unknown_source", text: "cite record numbers shown" });
++          if (!cited)
++            return answer(context, "write_note", {
++              ok: false,
++              reason: "unknown_source",
++              text: "sources is an array of the record numbers shown, such as [1, 3]; long-term note ids go in notes",
++            });
+           const kind = NOTE_KINDS.find((item) => item === args.kind);
+           const scope = WRITE_SCOPES.find((item) => item === args.scope);
+           const relevance = (["low", "medium", "high", "critical"] as const).find((item) => item === args.relevance);
+@@ -929,6 +944,7 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
+           recordLine(ordinal, record, protection(record, "done") !== undefined, options.failures),
+         ),
+         ...(offered.length ? [notesBlock(offered, records)] : []),
++        `${REHEARSAL_CLOSING_RULE}${options.episodeEnd && options.episodes ? ` ${REHEARSAL_EPISODE_FIRST}` : ""}`,
+       ],
+       limits.maxMessageBytes,
+       "Rehearsal prompt",
+@@ -953,10 +969,12 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
+       },
+     };
+     let called = false;
++    let judged = false;
+     const watched = tools.map((tool) => ({
+       ...tool,
+       execute: (args: JsonObject, context: Parameters<ToolDefinition["execute"]>[1]) => {
+         called = true;
++        if (tool.name === "judge") judged = true;
+         return tool.execute(args, context);
+       },
+     }));
+@@ -970,7 +988,8 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
+         tools: watched,
+         onToolCallLimit: "refuse",
+         shouldStopAfterTurn: () => {
+-          if (wroteThisTurn) return false;
++          // The pass ends on `judge`: a turn of refused calls, or of skips alone, is not the model's last word.
++          if (wroteThisTurn || (records.length > 0 && !judged)) return false;
+           for (const [id, wasReleased] of priorReleases) {
+             if (!wasReleased && verdicts.get(id)?.kind === "release") return false;
+           }
+diff --git a/packages/memory/system/src/session/workers/stm.ts b/packages/memory/system/src/session/workers/stm.ts
+index 65753521..413c3997 100644
+--- a/packages/memory/system/src/session/workers/stm.ts
++++ b/packages/memory/system/src/session/workers/stm.ts
+@@ -52,6 +52,13 @@ export const DEFAULT_STM_INSTRUCTION = [
+   "Call record_task_state whenever you record a new request and when the goal, open questions, decisions, or next steps change; list assumptions without user confirmation under openQuestions.",
+ ].join(" ");
+ 
++/**
++ * The request's last line. A model that sends one call per reply starts with the user's request and, unprompted, often
++ * stops before recording how the work ended (plan 223 Task 0.6).
++ */
++export const STM_CLOSING_RULE =
++  "Record every event these messages need, several calls in one reply when you can: what was asked, what was done and how it ended. Then stop.";
++
+ /** Characters of a recent record's description the STM index shows. */
+ export const STM_INDEX_DESCRIPTION_CHARS = 120;
+ 
+@@ -434,6 +441,7 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
+           ...(index.length
+             ? ["Recent STM records (id, kind, first 120 characters). Do not re-record these; use supersedes to replace one:", ...index]
+             : []),
++          STM_CLOSING_RULE,
+         ],
+         limits.maxMessageBytes,
+         "Short-term memory prompt",
+@@ -443,7 +451,7 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
+       // refused (the model repeats them next turn) instead of failing the pass, which discarded every event of it and
+       // re-sent a larger batch next time.
+       onToolCallLimit: "refuse",
+-      // A clean recording turn ends the pass: the model's next turn would be a closing reply that records nothing.
++      // A clean turn of several calls ends the pass: the model's next turn would be a closing reply that records nothing.
+       endAfterCleanTurn: options.endAfterCleanTurn ?? true,
+     });
+   // Plan 218.3 Task 12: a reasoning model that spends its whole output before any call has not read the batch. It is
+diff --git a/packages/memory/system/src/sleep/procedures-prompt.ts b/packages/memory/system/src/sleep/procedures-prompt.ts
+index 8620cc87..636bfac6 100644
+--- a/packages/memory/system/src/sleep/procedures-prompt.ts
++++ b/packages/memory/system/src/sleep/procedures-prompt.ts
+@@ -89,6 +89,17 @@ export interface ProposedProcedure extends MemoryProcedureInput {
+   readonly key?: string;
+ }
+ 
++/** An optional list the model left empty says nothing, so it is absent; the validator refuses an empty list. */
++const orAbsent = (value: unknown) => (Array.isArray(value) && value.length === 0 ? undefined : value);
++
++function withoutEmptyLists(when: unknown): unknown {
++  if (typeof when !== "object" || when === null || Array.isArray(when)) return when;
++  return Object.fromEntries(Object.entries(when).filter(([, value]) => orAbsent(value) !== undefined));
++}
++
++/** The reply says there is no procedure; any other reply without a usable proposal is malformed. */
++export const declinesProcedure = (text: string): boolean => replyObject(text)?.procedure === null;
++
+ /**
+  * The model's reply as one proposal, or `undefined` for none. The structure goes through the shared procedure
+  * validator (plan 220 Task 2); a proposal with no `when` or no steps, an oversized summary, or a label outside the
+@@ -107,7 +118,12 @@ export function parseProcedure(
+   if (when === undefined || steps === undefined) return undefined;
+   let structure: MemoryProcedureInput | undefined;
+   try {
+-    structure = validateProcedureInput({ when, steps, ...(preconditions === undefined ? {} : { preconditions }) });
++    const conditions = orAbsent(preconditions);
++    structure = validateProcedureInput({
++      when: withoutEmptyLists(when),
++      steps,
++      ...(conditions === undefined ? {} : { preconditions: conditions }),
++    });
+   } catch (error) {
+     if (error instanceof MemoryValidationError) return undefined;
+     throw error;
+diff --git a/packages/memory/system/src/sleep/procedures.ts b/packages/memory/system/src/sleep/procedures.ts
+index 12a36529..0bf46355 100644
+--- a/packages/memory/system/src/sleep/procedures.ts
++++ b/packages/memory/system/src/sleep/procedures.ts
+@@ -31,7 +31,7 @@ import type { MemoryNoteScope } from "../ltm/types.js";
+ import { readSleepPosition } from "./cursor.js";
+ import type { SleepCursorPosition, SleepJob, SleepJobRun, SleepUsage } from "./jobs.js";
+ import { addUsage, askSleepModel } from "./model.js";
+-import { PROCEDURES_SYSTEM, type ProposedProcedure, parseProcedure, proceduresPrompt } from "./procedures-prompt.js";
++import { declinesProcedure, PROCEDURES_SYSTEM, type ProposedProcedure, parseProcedure, proceduresPrompt } from "./procedures-prompt.js";
+ import { type ScannedNote, scanScopeNotes } from "./scan.js";
+ 
+ /** `sleep.procedures.minEpisodes`: successful episodes, from at least 2 sessions, a procedure must repeat in. */
+@@ -144,7 +144,7 @@ export function createProceduresJob(deps: ProceduresDeps): SleepJob<ProceduresIt
+       let calls = 0;
+       let usage: SleepUsage | undefined;
+       let resume: SleepCursorPosition | undefined;
+-      const detail = { clusters: 0, procedures: 0, superseded: 0, none: 0, unsupported: 0, refused: 0, kept: 0 };
++      const detail = { clusters: 0, procedures: 0, superseded: 0, none: 0, malformed: 0, unsupported: 0, refused: 0, kept: 0 };
+       // The write gate's reason per refused proposal, counted (a code, never the procedure's text).
+       const refusedBy: Record<string, number> = {};
+       scopes: for (const item of items) {
+@@ -188,7 +188,11 @@ export function createProceduresJob(deps: ProceduresDeps): SleepJob<ProceduresIt
+           read += cluster.episodes.length;
+           const proposal = parseProcedure(answer.text, { episodes: cluster.episodes.length, procedures: cluster.procedures.length });
+           if (proposal === undefined) {
+-            detail.none += 1;
++            if (declinesProcedure(answer.text)) detail.none += 1;
++            else {
++              detail.malformed += 1;
++              rejected += 1;
++            }
+             continue;
+           }
+           const result = await writeProposal(deps.write, item, cluster, proposal, minEpisodes, budget.signal);
+diff --git a/packages/providers/bedrock/src/models.ts b/packages/providers/bedrock/src/models.ts
+index d06a0d18..c84d2557 100644
+--- a/packages/providers/bedrock/src/models.ts
++++ b/packages/providers/bedrock/src/models.ts
+@@ -110,6 +110,12 @@ export const bedrockModels: readonly ModelConfig[] = [
+       thinkingLevels: ["none", "low", "medium", "high", "xhigh", "max"],
+     },
+   }),
++  defineBedrockModel({
++    model: "nvidia.nemotron-super-3-120b",
++    displayName: "NVIDIA Nemotron 3 Super 120B",
++    limits: { contextWindow: 256_000, maxOutputTokens: 32_000 },
++    capabilities: { reasoning: true, structuredOutput: false, thinkingLevels: ["none", "low", "medium", "high"] },
++  }),
+   defineBedrockModel({
+     model: "openai.gpt-oss-120b-1:0",
+     displayName: "gpt-oss-120b",
+diff --git a/packages/providers/bedrock/src/provider.ts b/packages/providers/bedrock/src/provider.ts
+index aa1bd6ef..937e9d1a 100644
+--- a/packages/providers/bedrock/src/provider.ts
++++ b/packages/providers/bedrock/src/provider.ts
+@@ -95,7 +95,7 @@ export const BEDROCK_CHAT_ROUTE: RoutedProviderRoute<"openai-chat"> = {
+   format: "openai-chat",
+   path: "/openai/v1/chat/completions",
+   auth: "bearer",
+-  codec: { transformBody: (body, request) => ergoSystemCache(body, request, "chat", dropSilently) },
++  codec: { inlineReasoning: true, transformBody: (body, request) => ergoSystemCache(body, request, "chat", dropSilently) },
+ };
+ 
+ /**
+diff --git a/src/provider-kit/codecs/openai-chat.ts b/src/provider-kit/codecs/openai-chat.ts
+index 132d9c50..c27b4d13 100644
+--- a/src/provider-kit/codecs/openai-chat.ts
++++ b/src/provider-kit/codecs/openai-chat.ts
+@@ -143,6 +143,8 @@ export interface OpenAIChatCodecOptions {
+ 
+   /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
+   readonly allowFinalUsageWithoutDone?: boolean;
++  /** Read a content delta that is one whole `<reasoning>…</reasoning>` element as thinking (Amazon Bedrock's Chat stream). */
++  readonly inlineReasoning?: boolean;
+ 
+   /** Emit final stream usage on done event. */
+   readonly doneUsage?: boolean;
+@@ -160,6 +162,8 @@ export interface OpenAIChatEventsOptions {
+   readonly strictCompletion?: boolean;
+   /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
+   readonly allowFinalUsageWithoutDone?: boolean;
++  /** Read a content delta that is one whole `<reasoning>…</reasoning>` element as thinking (Amazon Bedrock's Chat stream). */
++  readonly inlineReasoning?: boolean;
+   /** Emit the final stream usage on the `done` event. */
+   readonly doneUsage?: boolean;
+   readonly mapUsage?: (usage: unknown, chunk?: JsonObject) => Usage | undefined;
+@@ -484,7 +488,7 @@ export async function* openAIChatEvents(
+         yield streamErrorEvent(undefined, secrets);
+         return;
+       }
+-      yield* chatChoiceEvents(choice, state, options.toolNames);
++      yield* chatChoiceEvents(choice, state, options);
+     }
+   }
+ 
+@@ -542,14 +546,18 @@ type OpenAIStreamChoice = NonNullable<OpenAIStreamChunk["choices"]>[number];
+ function* chatChoiceEvents(
+   choice: OpenAIStreamChoice,
+   state: ChatStreamState,
+-  toolNames: ToolNameMap | undefined,
++  options: OpenAIChatEventsOptions,
+ ): Iterable<ProviderEvent> {
+   if (choice.finish_reason) {
+     state.sawFinishReason = true;
+     state.finishReason = choice.finish_reason;
+   }
+   const delta = choice.delta ?? {};
+-  if (typeof delta.content === "string" && delta.content) yield providerTextDelta(delta.content);
++  if (typeof delta.content === "string" && delta.content) {
++    const inline = options.inlineReasoning ? /^<reasoning>([\s\S]*)<\/reasoning>$/.exec(delta.content)?.[1] : undefined;
++    if (inline === undefined) yield providerTextDelta(delta.content);
++    else if (inline) yield providerThinkingDelta(inline);
++  }
+   // Details arrive first: when a gateway sends both, the entries own the thinking text, so
+   // `delta.reasoning` never duplicates it.
+   let sawDetails = false;
+@@ -565,7 +573,7 @@ function* chatChoiceEvents(
+   }
+   for (const tool of delta.tool_calls ?? []) {
+     const index = state.tools.chatIndex(tool.index ?? 0, tool.id);
+-    const name = productToolName(tool.function?.name ?? "", toolNames);
++    const name = productToolName(tool.function?.name ?? "", options.toolNames);
+     const current = state.tools.draft(index);
+     current.id = tool.id || current.id;
+     current.name = name || current.name;
+diff --git a/src/provider-kit/routed-provider.ts b/src/provider-kit/routed-provider.ts
+index 72504b6e..34b96abd 100644
+--- a/src/provider-kit/routed-provider.ts
++++ b/src/provider-kit/routed-provider.ts
+@@ -253,6 +253,7 @@ export function createRoutedProvider(options: RoutedProviderOptions): RoutedProv
+             signal: request.signal,
+             strictCompletion: codec?.strictCompletion ?? true,
+             allowFinalUsageWithoutDone: codec?.allowFinalUsageWithoutDone,
++            inlineReasoning: codec?.inlineReasoning,
+             doneUsage: codec?.doneUsage,
+             mapUsage,
+             onComment: codec?.onComment,

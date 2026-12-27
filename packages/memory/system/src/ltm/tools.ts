@@ -546,7 +546,9 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
         const taint = untrustedClass(source);
         if (taint !== undefined) return { untrusted: taint };
       }
-      return undefined;
+      // A linked session's entries and recorded events are not on this branch; the pass that read them kept the answer.
+      const linked = context.session === undefined ? undefined : await deps.session?.refusedSource?.(context.session);
+      return linked === undefined ? undefined : { untrusted: linked };
     };
 
     /** The session clock a time cue is relative to: the latest persisted user turn, else now. */

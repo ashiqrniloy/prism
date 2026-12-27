@@ -455,7 +455,10 @@ export function blocksOf(request, source) {
 
 export function tailText(request) {
   return (request.messages ?? [])
-    .filter((message) => message.metadata?.contextBlocks?.some((block) => block.source === "fabric-semantic"))
+    .filter((message) =>
+      // Path cues left the semantic block for a block of their own (plan 223 Task 0.6).
+      message.metadata?.contextBlocks?.some((block) => block.source === "fabric-semantic" || block.source === "fabric-cues"),
+    )
     .map((message) => receivedText({ messages: [message] }))
     .join("\n");
 }

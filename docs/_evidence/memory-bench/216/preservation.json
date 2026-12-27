@@ -230,7 +230,7 @@
   },
   "golden": {
     "file": "packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "602d3eba1cd6e42f9e0d7e4a73c3c38129bfd5860926ae3fbd8efa59a6ff0154",
+    "sha256": "c440b7b41daea95076bdc6ede0125358163f6d4f2b2e24443aa3054c6e0bc80b",
     "baseFile": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
     "baseSha256": "6ee12dbd48ebe5c14b5c7a5d420d53109aa965e4e91cfac869177f39c316456b",
     "repinned": [
@@ -246,7 +246,8 @@
       "plan 219.1 Task 9 (2026-12-05)",
       "plan 220 Task 2 (2026-12-06)",
       "plan 220.1 Task 12 (2026-12-11)",
-      "plan 221 Task 7 follow-up (2026-12-19)"
+      "plan 221 Task 7 follow-up (2026-12-19)",
+      "plan 223 Task 0.6 (2026-12-25)"
     ],
     "repinnedAfter216": [
       {
@@ -298,6 +299,11 @@
         "by": "plan 221 Task 7 follow-up (2026-12-19)",
         "previousSha256": "093cef15fa140948d7f3f5920ea49521eeb6975e7d42c545defbff3638fae597",
         "reason": "the lexical analyzer folds a final \"e\" by Porter's rules (LEXICAL_ANALYZER_VERSION 2: \"generate\", \"generated\" and \"generating\" are one term; \"noted\" is `note`, no longer `not`), so recall's matched and missing terms and its ranking changed; message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged"
+      },
+      {
+        "by": "plan 223 Task 0.6 (2026-12-25)",
+        "previousSha256": "602d3eba1cd6e42f9e0d7e4a73c3c38129bfd5860926ae3fbd8efa59a6ff0154",
+        "reason": "recalled memory stays right after the user's request (plan 223 Task 0.6, ltm/context.ts `withTail`): it was re-added as the last message on every model call, after the newest tool result, and models took it for a new start. In the requests that follow a tool call in the third session (8 to 12 of 12 per preset) the `Semantic memory` system message moves from last to directly after the user message; each request holds the same messages otherwise, checked message by message, and with the previous context.ts the previous golden still matches. Message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged (digest `5aec1a4e…`)"
       }
     ]
   },
@@ -319,5 +325,5 @@
     "errorRows": []
   },
   "verdict": "preserved: every difference is attributed",
-  "sha256": "9ca9f27a986337e7c5399cf58c1df42eb81b6716758ff1be0d74e6368dd32d22"
+  "sha256": "b43ae34989631e0ff0a1aeddce87eca2129c467ed3a1a68bd525a99bed378c4f"
 }

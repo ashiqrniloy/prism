@@ -1,0 +1,127 @@
+{
+  "kind": "223-adev-run",
+  "journal": {
+    "campaignId": "campaign-588b339b2748",
+    "status": "quota-exhausted",
+    "ceiling": 2000000000,
+    "spend": 293617092,
+    "attempts": [
+      {
+        "attemptId": "223-adev.work-outcome.P@1",
+        "jobId": "223-adev.work-outcome.P",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 7753325
+      },
+      {
+        "attemptId": "223-adev.work-outcome.agent-sleep@1",
+        "jobId": "223-adev.work-outcome.agent-sleep",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 6835306
+      },
+      {
+        "attemptId": "223-adev.work-outcome.agent@1",
+        "jobId": "223-adev.work-outcome.agent",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 7192346
+      },
+      {
+        "attemptId": "223-adev.locomo.P@1",
+        "jobId": "223-adev.locomo.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 617092
+      },
+      {
+        "attemptId": "223-adev.locomo.full-r@1",
+        "jobId": "223-adev.locomo.full-r",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5773926
+      },
+      {
+        "attemptId": "223-adev.ama-bench.P@1",
+        "jobId": "223-adev.ama-bench.P",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 13114617
+      },
+      {
+        "attemptId": "223-adev.ama-bench.agent@1",
+        "jobId": "223-adev.ama-bench.agent",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 2993159
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-adev.locomo.P",
+      "attemptId": "223-adev.locomo.P@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/gate/P/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 617092
+    },
+    {
+      "id": "223-adev.ama-bench.P",
+      "attemptId": "223-adev.ama-bench.P@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 40500000
+    },
+    {
+      "id": "223-adev.work-outcome.agent",
+      "attemptId": "223-adev.work-outcome.agent@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": false,
+      "charged": 60500000
+    },
+    {
+      "id": "223-adev.work-outcome.P",
+      "attemptId": "223-adev.work-outcome.P@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": false,
+      "charged": 60500000
+    },
+    {
+      "id": "223-adev.ama-bench.agent",
+      "attemptId": "223-adev.ama-bench.agent@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": false,
+      "charged": 40500000
+    },
+    {
+      "id": "223-adev.work-outcome.agent-sleep",
+      "attemptId": "223-adev.work-outcome.agent-sleep@1",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": false,
+      "charged": 60500000
+    },
+    {
+      "id": "223-adev.locomo.full-r",
+      "attemptId": "223-adev.locomo.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/gate/full-r/answers",
+      "status": "quota-pause",
+      "cause": "quota-window",
+      "usageComplete": false,
+      "charged": 30500000
+    }
+  ]
+}

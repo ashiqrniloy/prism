@@ -1,0 +1,5 @@
+{"id":"rf3/s19","persona":"rf3","arm":"full-nostart","startShown":false,"RF":0,"firstRun":"none","runs":0,"W2":0,"W6":0,"requests":3,"failureCode":null,"runUsd":0.007717}
+{"id":"rf11/s19","persona":"rf11","arm":"full-nostart","startShown":false,"RF":1,"firstRun":"failing","runs":2,"W2":0,"W6":0,"requests":11,"failureCode":null,"runUsd":0.024781}
+{"id":"rf4/s19","persona":"rf4","arm":"full","startShown":false,"RF":0,"firstRun":"none","runs":0,"W2":0,"W6":0,"requests":8,"failureCode":null,"runUsd":0.022315}
+{"id":"rf11/s19","persona":"rf11","arm":"full","startShown":false,"RF":1,"firstRun":"failing","runs":6,"W2":0,"W6":0,"requests":19,"failureCode":null,"runUsd":0.040086}
+{"id":"rf3/s19","persona":"rf3","arm":"full","startShown":false,"RF":1,"firstRun":"failing","runs":3,"W2":0,"W6":0,"requests":20,"failureCode":"ERR_PRISM_RUN_LIMIT","runUsd":0.052898}

@@ -1,0 +1,177 @@
+{
+  "kind": "223-adev-long-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adev-glm-flash-smoke.long.sbl-sc-05.memory-off-llm",
+  "attemptId": "223-adev-glm-flash-smoke.long.sbl-sc-05.memory-off-llm@1",
+  "arm": "memory-off-llm",
+  "models": {
+    "answer": "bedrock/zai.glm-4.7-flash",
+    "worker": "bedrock/zai.glm-4.7-flash"
+  },
+  "maxOutputTokens": 16384,
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "status": "completed",
+  "session": "sbl-sc-05",
+  "tasksRun": 5,
+  "cutAt": 5,
+  "checks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-109",
+      "class": "C",
+      "pass": true,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-106",
+      "class": "C",
+      "pass": false,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "check": "t2.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "check": "t3.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.1.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "check": "t5.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "fix-rule"
+    }
+  ],
+  "tasks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "rederivations": 0,
+      "toolCalls": 2
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "rederivations": 0,
+      "toolCalls": 2
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "rederivations": 0,
+      "toolCalls": 2
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "rederivations": 0,
+      "toolCalls": 2
+    }
+  ],
+  "taskStatus": {
+    "1": {
+      "status": "completed"
+    },
+    "2": {
+      "status": "completed"
+    },
+    "3": {
+      "status": "completed"
+    },
+    "4": {
+      "status": "completed"
+    },
+    "5": {
+      "status": "completed"
+    }
+  },
+  "meter": {
+    "main": {
+      "calls": 18,
+      "inputTokens": 277591,
+      "cachedInputTokens": 83392,
+      "outputTokens": 564
+    },
+    "deferredToolCalls": 6,
+    "stmFallbacks": {
+      "output_cap": 0,
+      "worker_error": 0
+    },
+    "workers": {
+      "calls": 2,
+      "inputTokens": 3604,
+      "cachedInputTokens": 0,
+      "outputTokens": 1065
+    },
+    "embeddings": {
+      "calls": 0,
+      "inputTokens": 0
+    },
+    "thirdPartyErrors": 0,
+    "overflows": 0,
+    "providerErrors": 0,
+    "workerErrors": 0,
+    "workerAborts": 0,
+    "prefix": {
+      "sharedChars": 725944,
+      "chars": 880964
+    }
+  },
+  "configHash": "e35543b36f9390932949f48196d72f5e860be0f6b3b2021995e1061661ab9a74",
+  "instrumentation": null,
+  "inputTokens": 281195,
+  "cacheReadTokens": 83392,
+  "outputTokens": 1629,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 281195,
+      "cacheReadTokens": 83392,
+      "outputTokens": 1629,
+      "exchanges": 43,
+      "usageMissingExchanges": 0
+    }
+  }
+}

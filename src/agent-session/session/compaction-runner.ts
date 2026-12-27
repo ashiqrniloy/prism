@@ -229,12 +229,22 @@ export async function compactBranch(
   let result = await raceRunAbort(compactor.compact(context), signal);
   result = { ...result, summary: redactSecrets(result.summary, secrets) };
   const source = result.entries?.find((entry) => entry.kind === "compaction");
-  const data = isCompactionEntryData(source?.data) ? keepPinnedEntries(entries, source.data) : undefined;
   const readLeafId = snapshot.leafId;
+  let branch = entries;
+  let data = isCompactionEntryData(source?.data) ? source.data : undefined;
+  if (data && tail.branchLength !== entries.length) data = neverBeforePrevious(entries, data);
+  if (data && dropsConversation(entries, data, runId !== undefined)) {
+    // The run's prompt may sit before an earlier compaction, where the tail this snapshot holds does not reach.
+    const whole = await session.entries();
+    const leafIndex = whole.findIndex((e) => e.id === readLeafId);
+    if (leafIndex >= 0) branch = whole.slice(0, leafIndex + 1);
+    data = keepRunInput(branch, data);
+  }
+  if (data) data = keepPinnedEntries(branch, data);
   const entry = await session.serialAppend(async () => {
     // Plan 230 Task 3: the checkpoint folds the branch the compactor read, so it is written only when the
     // entry lands on that branch's tip. Rebased onto a tip that moved meanwhile, it goes without one.
-    const checkpoint = data && session.currentLeafId === readLeafId ? compactionCheckpoint(entries, data, tail) : undefined;
+    const checkpoint = data && session.currentLeafId === readLeafId ? compactionCheckpoint(branch, data, tail) : undefined;
     const built = createSessionEntry({
       sessionId: session.id,
       parentId: session.currentLeafId,
@@ -287,6 +297,82 @@ function compactionCheckpoint(
     packageState: foldPackageState(tail.entries, tail.packageState),
     externalState: foldExternalState(tail.entries, tail.externalState),
     pinnedEntryIds,
+  };
+}
+
+/** A message a provider takes as conversation; system text travels in its own field on some of them. */
+const isConversation = (entry: SessionEntry): boolean =>
+  entry.kind === "message" && entry.message !== undefined && entry.message.role !== "system";
+
+/**
+ * A tail read puts the kept entries of the previous compaction first, though they sit before its cut. A compactor that
+ * keeps one of them (or everything) would so end its cut before the previous one, and the next request would replay what
+ * that one removed: the cut never moves back.
+ */
+function neverBeforePrevious(entries: readonly SessionEntry[], data: CompactionEntryData): CompactionEntryData {
+  const previous = entries.filter((entry) => entry.kind === "compaction" && isCompactionEntryData(entry.data)).at(-1)?.data;
+  const throughEntryId = isCompactionEntryData(previous) ? previous.throughEntryId : undefined;
+  if (throughEntryId === undefined) return data;
+  const indexOf = (id: string) => entries.findIndex((entry) => entry.id === id);
+  if (data.throughEntryId !== undefined && (indexOf(data.throughEntryId) < 0 || indexOf(data.throughEntryId) >= indexOf(throughEntryId)))
+    return data;
+  return { ...data, throughEntryId };
+}
+
+/** The newest tool round while one of its calls still waits for a result (a resume): the call message and its results so far. */
+function openRound(messages: readonly SessionEntry[]): readonly SessionEntry[] {
+  let call = messages.length - 1;
+  while (messages[call]?.message?.role === "tool") call -= 1;
+  const round = messages.slice(Math.max(0, call));
+  const answered = new Set(
+    round.flatMap((e) => (e.message?.content ?? []).flatMap((b) => (b.type === "tool_result" ? [b.toolCallId] : []))),
+  );
+  const waits = messages[call]?.message?.content.some(
+    (block) => block.type === "tool_call" && block.authority !== "provider-hosted" && !answered.has(block.id),
+  );
+  return waits ? round : [];
+}
+
+/**
+ * Whether the run's next request would hold the summary alone (plan 223 Task 1): `data` replays no message. Between runs
+ * the next input is enough, except for a suspended call: the result its resume brings must find it.
+ */
+function dropsConversation(entries: readonly SessionEntry[], data: CompactionEntryData, inRun: boolean): boolean {
+  if (data.throughEntryId === undefined) return false;
+  const keep = new Set(data.keepEntryIds ?? []);
+  const throughIndex = entries.findIndex((entry) => entry.id === data.throughEntryId);
+  const replayed = (entry: SessionEntry, index: number) =>
+    index !== throughIndex && ((throughIndex >= 0 && index > throughIndex) || keep.has(entry.id));
+  if (entries.some((entry, index) => isConversation(entry) && replayed(entry, index))) return false;
+  const messages = entries.filter(isConversation);
+  return inRun ? messages.length > 0 : openRound(messages).length > 0;
+}
+
+/**
+ * The newest input joins `keepEntryIds`: the user messages one run sent together, plus a tool round that still waits for a
+ * result, whole, so that result has its call. The summary is a system message, so without them a request has no
+ * conversation and a provider may refuse it.
+ * An older run's input stays dropped, so failed runs with large prompts cannot pile up.
+ */
+function keepRunInput(branch: readonly SessionEntry[], data: CompactionEntryData): CompactionEntryData {
+  const messages = branch.filter(isConversation);
+  let last = messages.length - 1;
+  while (last >= 0 && messages[last]?.message?.role !== "user") last -= 1;
+  if (last < 0) return data;
+  let first = last;
+  while (messages[first - 1]?.message?.role === "user" && messages[first - 1]?.runId === messages[last]?.runId) first -= 1;
+  const input = [...messages.slice(first, last + 1), ...openRound(messages)].map((entry) => entry.id);
+  // A snapshot never replays the `throughEntryId` entry itself, so the cut ends before a message that stays.
+  let through = branch.findIndex((entry) => entry.id === data.throughEntryId);
+  const moves = input.includes(branch[through]?.id ?? "");
+  while (input.includes(branch[through]?.id ?? "")) through -= 1;
+  const { throughEntryId, ...rest } = data;
+  const end = moves ? branch[through]?.id : throughEntryId;
+  const kept = data.keepEntryIds ?? [];
+  return {
+    ...rest,
+    ...(end === undefined ? {} : { throughEntryId: end }),
+    keepEntryIds: [...kept, ...input.filter((id) => !kept.includes(id))],
   };
 }
 

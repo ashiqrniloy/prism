@@ -133,7 +133,7 @@ export function createDeletionPropagator(options: DeletionPropagatorOptions): De
     if (typeof getByThread !== "function" || typeof store.invalidate !== "function") {
       throw new MemoryScopeError("deletion propagation requires a lineage-capable vector store (getByThread/invalidate)");
     }
-    const records = await getByThread.call(store, scope);
+    const records = await getByThread.call(store, scope, { text: false });
     assertNotAborted(signal);
     const ids = collectInvalidationIds(records, [sourceId], { maxEdges });
     const at = new Date().toISOString();

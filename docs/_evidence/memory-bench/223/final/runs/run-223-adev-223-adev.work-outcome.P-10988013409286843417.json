@@ -1,0 +1,43 @@
+{
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "protocol": "f1341e39eb2d9da96f3784fb28289f02d892d51ce5df51ee8080770607d93c5a",
+  "kind": "223-adev-job",
+  "plan": "223",
+  "task": "1",
+  "jobId": "223-adev.work-outcome.P",
+  "attemptId": "223-adev.work-outcome.P@1",
+  "arm": "P",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 7753325,
+  "cacheReadTokens": 5288904,
+  "outputTokens": 666459,
+  "usageComplete": false,
+  "usageMissingExchanges": 18,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 6996080,
+      "cacheReadTokens": 5288370,
+      "outputTokens": 310794,
+      "exchanges": 1207,
+      "usageMissingExchanges": 3
+    },
+    "simulator": {
+      "inputTokens": 757245,
+      "cacheReadTokens": 534,
+      "outputTokens": 355665,
+      "exchanges": 908,
+      "usageMissingExchanges": 15
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

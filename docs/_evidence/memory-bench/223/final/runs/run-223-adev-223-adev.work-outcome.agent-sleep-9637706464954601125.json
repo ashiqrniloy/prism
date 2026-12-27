@@ -1,0 +1,64 @@
+{
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "protocol": "edc0ea97d896a945178ae1bf456536172fbb89a3fb3135f8f1cff1568ce84e26",
+  "kind": "223-adev-job",
+  "plan": "223",
+  "task": "1",
+  "jobId": "223-adev.work-outcome.agent-sleep",
+  "attemptId": "223-adev.work-outcome.agent-sleep@1",
+  "arm": "agent-sleep",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 6835306,
+  "cacheReadTokens": 4062549,
+  "outputTokens": 828678,
+  "usageComplete": false,
+  "usageMissingExchanges": 22,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 6531641,
+      "cacheReadTokens": 4053384,
+      "outputTokens": 688063,
+      "exchanges": 931,
+      "usageMissingExchanges": 4
+    },
+    "simulator": {
+      "inputTokens": 303665,
+      "cacheReadTokens": 9165,
+      "outputTokens": 140615,
+      "exchanges": 351,
+      "usageMissingExchanges": 2
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "accountedInputTokens": 12000000,
+      "accountedOutputTokens": 262144,
+      "usageMissingExchanges": 16,
+      "usageComplete": false,
+      "wireAttempts": 16
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  },
+  "judgeFailures": {
+    "bedrock/global.amazon.ergo-1.0": {
+      "quota": 8
+    },
+    "openai-codex/gpt-6.1-terra": {
+      "quota": 8
+    }
+  }
+}

@@ -50,7 +50,10 @@ export const userText = (request: ProviderRequest): string =>
     .join("\n");
 
 export interface Script {
+  /** The first request of each STM pass. */
   stmRequests: string[];
+  /** The requests a pass sent after a reply with a single call: the same text again, with the call and its result. */
+  stmFollowUps: string[];
   mainRequests: ProviderRequest[];
   /** Held STM calls: each waits for its gate before answering. */
   gate?: Promise<void>;
@@ -68,7 +71,7 @@ export function scriptedProvider(script: Script): ModelProvider {
       calls += 1;
       if ((request.tools ?? []).some((tool) => tool.name === "record_event")) {
         const text = userText(request);
-        script.stmRequests.push(text);
+        (request.messages.some((message) => message.role === "tool") ? script.stmFollowUps : script.stmRequests).push(text);
         if (script.gate) await script.gate;
         if (!request.messages.some((message) => message.role === "tool")) {
           const ids = [...text.matchAll(/^\[[^\]]+\] \[([^\]]+)\]/gm)].map((match) => match[1] ?? "");
@@ -192,7 +195,7 @@ export async function harness(
   options: { config?: MemorySystemConfig; reader?: false | MemorySessionReader; store?: SessionStore; script?: Script } = {},
 ): Promise<Harness> {
   const store = options.store ?? createMemorySessionStore();
-  const script = options.script ?? { stmRequests: [], mainRequests: [] };
+  const script = options.script ?? { stmRequests: [], stmFollowUps: [], mainRequests: [] };
   const reads: string[] = [];
   const reader = options.reader === false ? undefined : (options.reader ?? storeReader(store, reads));
   const handle: { prism?: PackageAPI; context?: SessionContext } = {};

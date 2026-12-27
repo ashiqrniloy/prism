@@ -259,6 +259,13 @@ a structured extract.
   by default 20% of the model's input cap and never below 2,000 tokens (`DEFAULT_KEEP_RECENT_TOKENS_FLOOR`;
   the floor alone when no cap resolves). `compaction.keepRecentEntries` still keeps a fixed message
   count when set. A tool result always stays with the assistant tool call before it.
+- **The run's input** stays whatever the compactor cut. When a compaction inside a run would leave no message, the
+  kernel keeps the newest user messages of the run, so a request never holds the summary alone. This covers every
+  compactor. A manual `compact()` between runs may keep nothing: the next run brings its own input.
+- **A suspended tool round** stays whole when a compaction would leave no message, also for a manual `compact()`, so the
+  result a resume brings finds its call.
+- **The cut never moves back** before the previous compaction's `throughEntryId`, also when a compactor keeps one of the
+  older entries that compaction kept.
 - **The summary** lists, in order: `Task:` (the first user message, up to 1,500 characters),
   `Latest progress:` (the last assistant text of the dropped span), `Files modified:` / `Files read:`
   (from `read`, `write`, and `edit` calls), `Tools used:` (each tool with its call count), then

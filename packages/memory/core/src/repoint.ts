@@ -32,7 +32,10 @@ const CURSOR_MAX = 4_096;
 
 /** Store contract: reads the whole scope, writes through an optional transaction wrapper. */
 export interface RepointStore extends VectorStore {
-  getByThread?(scope: Required<MemoryScope>, options?: { readonly signal?: AbortSignal }): Promise<readonly MemoryVectorRecord[]>;
+  getByThread?(
+    scope: Required<MemoryScope>,
+    options?: { readonly text?: false; readonly signal?: AbortSignal },
+  ): Promise<readonly MemoryVectorRecord[]>;
   transaction?<T>(operation: (store: VectorStore) => Promise<T>, options?: { readonly signal?: AbortSignal }): Promise<T>;
 }
 

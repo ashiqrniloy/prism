@@ -12,6 +12,7 @@
 import { type JsonValue, type ModelClient, redactSecrets, type SessionContext, type SessionEntry, type SessionLog } from "@arnilo/prism";
 import { resolveMemoryWorkerLimits, truncateWorkerText } from "@arnilo/prism-memory-system/core";
 import type { LtmRehearsalPort } from "../ltm/rehearsal-write.js";
+import { untrustedClass } from "../ltm/taint.js";
 import { type ResolvedMemorySystemConfig, type ResolvedWorkerSettings, resolveModelInputCap } from "./config.js";
 import {
   eligibleObservationSources,
@@ -49,6 +50,7 @@ import {
   TASK_STATE_RECORDED,
 } from "./types.js";
 import {
+  entryText,
   MAX_RECONSOLIDATING_NOTES,
   MAX_REHEARSAL_NOTES,
   offerRehearsalNotes,
@@ -375,6 +377,7 @@ async function rehearsalPass(
   const { releases, report, noteVerdicts } = await runRehearsal({
     records: active,
     ...(failures?.size ? { failures } : {}),
+    ...(ledger.refusedSources ? { refusedSources: ledger.refusedSources } : {}),
     trigger,
     episodeEnd,
     empty,
@@ -567,6 +570,18 @@ async function pass(
   }
 }
 
+/**
+ * What the memory trust scan refuses among a linked or event batch's entries, by id. Rehearsal and `memory.insert` scan
+ * the entries of this branch themselves (plan 221 Task 7 follow-ups); these are on another branch, so the batch keeps it.
+ */
+function refusedSourcesOf(entries: readonly SessionEntry[]): Pick<SourcesRecordedData, "refusedSources"> {
+  const refused = entries.flatMap((entry) => {
+    const taint = entry.message?.role === "assistant" ? undefined : untrustedClass(entryText(entry));
+    return taint === undefined ? [] : [[entry.id, taint] as const];
+  });
+  return refused.length ? { refusedSources: Object.fromEntries(refused) } : {};
+}
+
 /** One pass over each active linked session, in link order. A source's failure is its report's, never the pass's. */
 async function linkedPasses(
   session: SessionContext,
@@ -705,6 +720,7 @@ async function linkedPass(
       ...(failuresSkipped ? { failuresSkipped } : {}),
       ...(batchCut.length ? { cutEntries: batchCut.length, cutBytes } : {}),
       ...(taskStateSkipped ? { taskStateSkipped } : {}),
+      ...refusedSourcesOf(batch.entries),
     });
     // Repeats and supersedes as the session's own passes write them; no boundary marker names a linked entry.
     for (const record of records) await deps.log.append(session, asJson(record));
@@ -901,6 +917,7 @@ async function eventPass(
         ...(failuresSkipped ? { failuresSkipped } : {}),
         ...(batch.cutEntries ? { cutEntries: batch.cutEntries, cutBytes: batch.cutBytes } : {}),
         ...(taskStateSkipped ? { taskStateSkipped } : {}),
+        ...refusedSourcesOf(batch.entries),
       } satisfies SourcesRecordedData),
     );
     // Repeats and supersedes as the session's own passes write them; no boundary marker names an event.

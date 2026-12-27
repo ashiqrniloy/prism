@@ -48,6 +48,10 @@ export async function runMemoryConformance(createStores: () => Promise<MemoryCon
   assert.equal((await memory.get([])).length, 0);
   await assert.rejects(memory.get([""]), MemoryValidationError);
   await assert.rejects(memory.get(["1"], { signal: AbortSignal.abort() }), /aborted/i);
+  // empty_delete_deletes_nothing: an empty list names no record; only a filter without one means the whole scope.
+  assert.equal(await stores.vectorStore.delete({ tenantId: "tenant-a", resourceId: "resource-a", threadId: "thread-a", ids: [] }), 0);
+  assert.equal(await stores.vectorStore.delete({ tenantId: "tenant-a", resourceId: "resource-a", ids: [] }), 0);
+  assert.equal((await memory.get(["1", "2", "3"])).length, 3);
   await memory.setConsent("2", { visible: false });
   assert.equal((await memory.get(["2"])).length, 0);
   await memory.setConsent("2", { visible: true });

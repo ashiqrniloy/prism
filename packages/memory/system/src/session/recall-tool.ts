@@ -135,6 +135,10 @@ export function createSessionRecall(options: SessionRecallOptions): SessionRecal
       );
       return { ...value, entryIds: page.map((entry) => entry.id) };
     },
+    async refusedSource(session) {
+      if (!options.enabled(session)) return undefined;
+      return Object.values(foldObservationalMemoryLedger(await session.entries()).refusedSources ?? {})[0];
+    },
   };
 }
 

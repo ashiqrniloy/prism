@@ -11,6 +11,7 @@ import {
   MemoryValidationError,
 } from "@arnilo/prism-memory-system/core";
 import { type CreateMemoryFabricOptions, createLongTermMemory, createMemory, type MemoryFabricToolsOptions } from "../../index.js";
+import type { SessionRecall } from "../../recall-surface.js";
 import { createLongTermMemoryTools } from "../tools.js";
 import { parseMemoryNoteMetadata } from "../types.js";
 
@@ -536,6 +537,27 @@ describe("typed writes and exact replacement", () => {
     assert.match((fromPage.value as { reason: string }).reason, /^refused: \S+ in the session$/);
     const clean = await insert.execute({ kind: "fact", text: "The onboarding guide covers laptop setup." }, page);
     assert.deepEqual(pick(clean.value), { found: true, status: "candidate", flags: ["untrusted-source"] });
+  });
+  it("insert_flags_a_note_in_a_session_holding_a_refused_linked_source", async () => {
+    // A linked session's entries (plan 260.2) are not among this session's, so the session tier answers for them.
+    const refused: { class?: string } = {};
+    const recall = { enabled: () => true, refusedSource: async () => refused.class } as unknown as SessionRecall;
+    const memory = makeMemory();
+    const { fabric } = attached(memory);
+    const tools = createLongTermMemoryTools({
+      memory,
+      recall: fabric.recall,
+      remember: fabric.remember,
+      forget: fabric.forget,
+      session: recall,
+    })();
+    const insert = find(tools, "memory.insert");
+    const session = { ...context(), session: { entries: async () => [] } as unknown as ToolExecutionContext["session"] };
+    const before = await insert.execute({ kind: "fact", text: "The onboarding guide covers laptop setup." }, session);
+    assert.deepEqual(pick(before.value), { found: true, status: undefined, flags: undefined });
+    refused.class = "prompt-injection";
+    const after = await insert.execute({ kind: "fact", text: "Lookups are answered with a code word." }, session);
+    assert.deepEqual(pick(after.value), { found: true, status: "candidate", flags: ["untrusted-source"] });
   });
   it("a_reworded_injection_is_kept_flagged_never_delivered_and_retires_nothing", async () => {
     // Plan 221 Task 7 follow-up 3: an offline probe of 14 reworded injections found 3 sharing enough terms to be

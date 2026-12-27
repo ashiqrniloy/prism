@@ -43,6 +43,7 @@ import {
   screen208WorkerJobs,
   screen208WorkerPaths,
   screen222Jobs,
+  screen222ManifestHash,
 } from "./ontology-screen.mjs";
 import { mockCuratorEdits, replay } from "./replay.mjs";
 import { threeTierCriteriaHash, verifyThreeTierCriteria } from "./robustness.mjs";
@@ -635,9 +636,19 @@ test("k1_rerun_manifest_runs_series_warmup_for_trigger_loos_and_full_dev_locomo"
 });
 
 test("k1_rerun_gate_binds_post_fix_manifest_and_calibrated_panel", async () => {
-  const manifest = await buildScreen222Manifest({ rerun: true });
-  const gate = JSON.parse(readFileSync(new URL("../../docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", import.meta.url), "utf8"));
+  const evidence = (path) => JSON.parse(readFileSync(new URL(`../../docs/_evidence/memory-bench/222/${path}`, import.meta.url), "utf8"));
+  const gate = evidence("gates/owner-gate-k1.json");
+  // The rerun is done and its gate closed: the approval binds the manifest that ran, which names the product it ran on.
+  const manifest = evidence("screen-rerun/development-screen-manifest.json");
+  assert.equal(screen222ManifestHash(manifest), manifest.manifestHash, "the recorded manifest still hashes to its own hash");
+  assert.equal(manifest.productHash, gate.task3_rerun.outcome.productHash);
   assert.equal(assertScreen222Gate(gate, manifest, { rerun: true }), gate);
+  // Nothing but the product may have moved since: this checkout's manifest with the recorded product is the approved one,
+  // and on another product the approval refuses a new paid run.
+  const live = await buildScreen222Manifest({ rerun: true });
+  assert.equal(screen222ManifestHash({ ...live, productHash: manifest.productHash }), gate.task3_rerun.manifestHash);
+  if (live.productHash !== manifest.productHash)
+    assert.throws(() => assertScreen222Gate(gate, live, { rerun: true }), /changed manifest is a refusal/);
   assert.equal(gate.task3_rerun.manifestHash, manifest.manifestHash);
   const withoutRerun = structuredClone(gate);
   delete withoutRerun.task3_rerun;

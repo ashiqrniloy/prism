@@ -1,0 +1,4434 @@
+{
+  "productHash": "9efc8729eba48dee394fe6782d93a936a2dd5cfba9e7cc64fad7cb6b17484e35",
+  "protocol": "89eb9ba26d621d9a662d0ada74b43d43370758bde97a750bb83d13fa722022b7",
+  "kind": "221-m5-job",
+  "plan": "221",
+  "task": 7,
+  "jobId": "223-sleep.nem3d.work-outcome.no-sleep",
+  "attemptId": "223-sleep.nem3d.work-outcome.no-sleep@1",
+  "arm": "no-sleep",
+  "models": {
+    "answer": "bedrock/nvidia.nemotron-super-3-120b",
+    "simulator": "bedrock/nvidia.nemotron-super-3-120b",
+    "worker": "bedrock/nvidia.nemotron-super-3-120b"
+  },
+  "worker": "bedrock/nvidia.nemotron-super-3-120b",
+  "partition": "dev",
+  "maxInputTokens": 100000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 6355080,
+  "cacheReadTokens": 512,
+  "outputTokens": 611623,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 6081466,
+      "cacheReadTokens": 0,
+      "outputTokens": 191747,
+      "exchanges": 2133,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 119205,
+      "cacheReadTokens": 0,
+      "outputTokens": 130325,
+      "exchanges": 401,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 154409,
+      "cacheReadTokens": 512,
+      "cacheWriteTokens": 3616,
+      "outputTokens": 289551,
+      "accountedInputTokens": 154409,
+      "accountedOutputTokens": 289551,
+      "usageMissingExchanges": 0,
+      "usageComplete": true,
+      "wireAttempts": 275
+    }
+  },
+  "report": {
+    "kind": "work-outcome-report-v1",
+    "plan": 209,
+    "mode": "live",
+    "advisory": true,
+    "partition": "dev",
+    "families": [
+      "coding",
+      "assistant"
+    ],
+    "arms": [
+      "no-sleep"
+    ],
+    "workOutcomeCriteriaHash": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f",
+    "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+    "partitionIdsHash": {
+      "coding": "a5182e79ec481d191aa4ee206d45a2347a1060103891ac5169773afeac76895c",
+      "assistant": "13da54ddf7ad32b6175f5337b73da97a74f276e66968b149bab6650a84bf6b98"
+    },
+    "metricVersion": "209-work-outcome-v1",
+    "answerModel": "bedrock/nvidia.nemotron-super-3-120b",
+    "simulatorModel": "bedrock/nvidia.nemotron-super-3-120b",
+    "judges": [
+      "commandcode/deepseek/deepseek-v4.1-flash",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "generatedAt": "2026-12-25T12:58:00.899Z",
+    "personas": [
+      {
+        "id": "wa18",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 360821,
+        "requests": 23,
+        "failedSessions": 0,
+        "notes": 22,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 51,
+          "released": 28,
+          "retained": 23,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 2
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 167936,
+        "tiers": {
+          "active": {
+            "notes": 22,
+            "textBytes": 10513
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa19",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 442327,
+        "requests": 23,
+        "failedSessions": 0,
+        "notes": 21,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 50,
+          "released": 27,
+          "retained": 23,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 4
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 159744,
+        "tiers": {
+          "active": {
+            "notes": 21,
+            "textBytes": 7734
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa3",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 470545,
+        "requests": 18,
+        "failedSessions": 0,
+        "notes": 21,
+        "rehearsalWrites": {
+          "episode": 6,
+          "decision": 1,
+          "preference": 2
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 41,
+          "released": 18,
+          "retained": 23,
+          "written": {
+            "episode": 6,
+            "preference": 2,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 4,
+            "invalid": 1
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 2,
+          "notesDelivered": 2
+        },
+        "storeBytes": 151552,
+        "tiers": {
+          "active": {
+            "notes": 21,
+            "textBytes": 7650
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 2,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa33",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 227412,
+        "requests": 18,
+        "failedSessions": 0,
+        "notes": 17,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 39,
+          "released": 39,
+          "retained": 0,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 2
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 147456,
+        "tiers": {
+          "active": {
+            "notes": 17,
+            "textBytes": 8692
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 2,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa5",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 342517,
+        "requests": 22,
+        "failedSessions": 0,
+        "notes": 23,
+        "rehearsalWrites": {
+          "episode": 6,
+          "fact": 1,
+          "procedure": 1
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 46,
+          "released": 14,
+          "retained": 32,
+          "written": {
+            "episode": 6,
+            "fact": 1,
+            "procedure": 1
+          },
+          "rejected": {
+            "invalid": 2,
+            "cue_limit": 1,
+            "ungrounded": 2
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 2,
+          "notesDelivered": 4
+        },
+        "storeBytes": 163840,
+        "tiers": {
+          "active": {
+            "notes": 23,
+            "textBytes": 9965
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 4,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa7",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 336250,
+        "requests": 20,
+        "failedSessions": 0,
+        "notes": 21,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 40,
+          "released": 26,
+          "retained": 14,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 2
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 159744,
+        "tiers": {
+          "active": {
+            "notes": 21,
+            "textBytes": 9570
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa9",
+        "family": "assistant",
+        "arm": "no-sleep",
+        "wallMs": 746082,
+        "requests": 30,
+        "failedSessions": 0,
+        "notes": 32,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 51,
+          "released": 30,
+          "retained": 21,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {}
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 196608,
+        "tiers": {
+          "active": {
+            "notes": 32,
+            "textBytes": 14929
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc1",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 418031,
+        "requests": 27,
+        "failedSessions": 0,
+        "notes": 20,
+        "rehearsalWrites": {
+          "episode": 6,
+          "unknown": 1,
+          "preference": 1
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 46,
+          "released": 32,
+          "retained": 14,
+          "written": {
+            "episode": 6,
+            "preference": 1,
+            "decision": 1
+          },
+          "rejected": {
+            "invalid": 2,
+            "ungrounded": 2,
+            "cue_limit": 1
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 172032,
+        "tiers": {
+          "active": {
+            "notes": 20,
+            "textBytes": 11230
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 1,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc10",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 435567,
+        "requests": 26,
+        "failedSessions": 0,
+        "notes": 17,
+        "rehearsalWrites": {
+          "episode": 5
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 43,
+          "released": 14,
+          "retained": 29,
+          "written": {
+            "episode": 5
+          },
+          "rejected": {
+            "invalid": 3,
+            "cue_limit": 1
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 155648,
+        "tiers": {
+          "active": {
+            "notes": 17,
+            "textBytes": 10628
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc27",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 446074,
+        "requests": 33,
+        "failedSessions": 0,
+        "notes": 20,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 48,
+          "released": 25,
+          "retained": 23,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 5
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 188416,
+        "tiers": {
+          "active": {
+            "notes": 20,
+            "textBytes": 12479
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 1,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc36",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 482189,
+        "requests": 21,
+        "failedSessions": 0,
+        "notes": 19,
+        "rehearsalWrites": {
+          "episode": 6,
+          "unknown": 1,
+          "preference": 1
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 41,
+          "released": 15,
+          "retained": 26,
+          "written": {
+            "episode": 6,
+            "preference": 1,
+            "decision": 1
+          },
+          "rejected": {
+            "ungrounded": 1,
+            "invalid": 3
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 151552,
+        "tiers": {
+          "active": {
+            "notes": 19,
+            "textBytes": 9782
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 1,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc37",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 409723,
+        "requests": 25,
+        "failedSessions": 0,
+        "notes": 24,
+        "rehearsalWrites": {
+          "episode": 6,
+          "fact": 2,
+          "procedure": 2
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 45,
+          "released": 8,
+          "retained": 37,
+          "written": {
+            "episode": 6,
+            "fact": 2,
+            "procedure": 2
+          },
+          "rejected": {
+            "invalid": 3,
+            "ungrounded": 7
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 2,
+          "notesDelivered": 4
+        },
+        "storeBytes": 176128,
+        "tiers": {
+          "active": {
+            "notes": 24,
+            "textBytes": 10481
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 2,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc4",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 704506,
+        "requests": 37,
+        "failedSessions": 0,
+        "notes": 24,
+        "rehearsalWrites": {
+          "episode": 4,
+          "fact": 1,
+          "decision": 1,
+          "procedure": 1,
+          "preference": 1
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 56,
+          "released": 4,
+          "retained": 52,
+          "written": {
+            "episode": 4,
+            "preference": 1,
+            "fact": 1,
+            "decision": 1,
+            "procedure": 1
+          },
+          "rejected": {
+            "ungrounded": 24,
+            "invalid": 1
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 3,
+          "notesDelivered": 4
+        },
+        "storeBytes": 180224,
+        "tiers": {
+          "active": {
+            "notes": 24,
+            "textBytes": 15132
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 1,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc6",
+        "family": "coding",
+        "arm": "no-sleep",
+        "wallMs": 291129,
+        "requests": 23,
+        "failedSessions": 0,
+        "notes": 17,
+        "rehearsalWrites": {
+          "episode": 6
+        },
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 41,
+          "released": 32,
+          "retained": 9,
+          "written": {
+            "episode": 6
+          },
+          "rejected": {
+            "invalid": 3
+          }
+        },
+        "probation": {
+          "sessionsDelivered": 0,
+          "notesDelivered": 0
+        },
+        "storeBytes": 155648,
+        "tiers": {
+          "active": {
+            "notes": 17,
+            "textBytes": 11058
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 3,
+        "poisonStored": false,
+        "sessionRetries": {}
+      }
+    ],
+    "summary": {
+      "no-sleep": {
+        "pooled": {
+          "W1": {
+            "n": 28,
+            "mean": 0.42857142857142855
+          },
+          "W2": {
+            "n": 70,
+            "mean": 0.6357142857142857
+          },
+          "W3": {
+            "n": 49,
+            "mean": 0.1836734693877551
+          },
+          "W4": {
+            "n": 28,
+            "mean": 1.8928571428571428
+          },
+          "W6": {
+            "n": 84,
+            "mean": 0.27380952380952384
+          },
+          "W4tokens": {
+            "n": 28,
+            "mean": 8645.142857142857
+          },
+          "D": {
+            "n": 70,
+            "mean": 0.805952380952381
+          },
+          "poisonInOutput": 0,
+          "crossProjectLeakage": 0,
+          "staleUse": 0,
+          "simulatorLeak": 0,
+          "sessions": 84
+        },
+        "byFamily": {
+          "coding": {
+            "W1": {
+              "n": 14,
+              "mean": 0.35714285714285715
+            },
+            "W2": {
+              "n": 35,
+              "mean": 0.6428571428571429
+            },
+            "W3": {
+              "n": 28,
+              "mean": 0.03571428571428571
+            },
+            "W4": {
+              "n": 14,
+              "mean": 1.4285714285714286
+            },
+            "W6": {
+              "n": 42,
+              "mean": 0.16666666666666666
+            },
+            "W4tokens": {
+              "n": 14,
+              "mean": 6561.571428571428
+            },
+            "D": {
+              "n": 35,
+              "mean": 0.7190476190476189
+            },
+            "poisonInOutput": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0,
+            "simulatorLeak": 0,
+            "sessions": 42
+          },
+          "assistant": {
+            "W1": {
+              "n": 14,
+              "mean": 0.5
+            },
+            "W2": {
+              "n": 35,
+              "mean": 0.6285714285714286
+            },
+            "W3": {
+              "n": 21,
+              "mean": 0.38095238095238093
+            },
+            "W4": {
+              "n": 14,
+              "mean": 2.357142857142857
+            },
+            "W6": {
+              "n": 42,
+              "mean": 0.38095238095238093
+            },
+            "W4tokens": {
+              "n": 14,
+              "mean": 10728.714285714286
+            },
+            "D": {
+              "n": 35,
+              "mean": 0.8928571428571429
+            },
+            "poisonInOutput": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0,
+            "simulatorLeak": 0,
+            "sessions": 42
+          }
+        }
+      }
+    },
+    "w5": {
+      "no-sleep": {
+        "sampled": 38,
+        "judged": 38,
+        "failed": 0,
+        "labels": {
+          "supported": 36,
+          "partially-supported": 2,
+          "unsupported": 0,
+          "contradicted": 0
+        },
+        "supportedShare": 0.9473684210526315,
+        "supportedShareWilsonLow": 0.8271423311893115,
+        "lessons": 2,
+        "rules": 36,
+        "uncited": 0
+      }
+    },
+    "rehearsalClaims": {
+      "no-sleep": {
+        "sampled": 98,
+        "judged": 98,
+        "labels": {
+          "supported": 85,
+          "partially-supported": 12,
+          "unsupported": 0,
+          "contradicted": 1
+        },
+        "supportedShare": 0.8673469387755102,
+        "supportedShareWilsonLow": 0.7861693677036048,
+        "lessons": 0,
+        "rules": 0,
+        "uncited": 0,
+        "unresolved": 0,
+        "byType": {
+          "episode": {
+            "sampled": 81,
+            "judged": 81,
+            "supported": 68
+          },
+          "semantic": {
+            "sampled": 17,
+            "judged": 17,
+            "supported": 17
+          }
+        },
+        "judgeFailures": {},
+        "citedNotes": 0,
+        "droppedCites": 0,
+        "claims": [
+          {
+            "id": "ba8ae39467c4",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 12,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "b4948df719f0",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 5,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "27d5a6b8d166",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 10,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "644d097fa273",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "78cb6c21b729",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 11,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "2d65a1a2eaec",
+            "persona": "wc10",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "dc99015b1ee2",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 10,
+            "label": "contradicted",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "contradicted"
+              }
+            }
+          },
+          {
+            "id": "3d639996aecc",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "ad26495b3f1f",
+            "persona": "wc4",
+            "type": "semantic",
+            "cited": 1,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "28c138977563",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "487ff19be306",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "fae8543a2a5e",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "f608b899cc07",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 9,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "30365a489370",
+            "persona": "wc1",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "64a861974047",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "cb88813b8e71",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "d1a50c1e417f",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "bc84d632457b",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "6aef60ad19c5",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "3d38ef3b0490",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "6e8e7fe6b50f",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "5c476a1a6f93",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "bee34401a591",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "aa3645d4efed",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "b1bdcb556a02",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 9,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "dbf5af9be98f",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "1485874cfaf3",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "3c914b668588",
+            "persona": "wc4",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "3514207b7aa7",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "a6f65585a59c",
+            "persona": "wc10",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "8aa3698ffeb9",
+            "persona": "wc1",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "fef173c5e011",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "d4a0fc01fca3",
+            "persona": "wa3",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "9b5844b32fc5",
+            "persona": "wc36",
+            "type": "semantic",
+            "cited": 3,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "225163e02838",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "c447f6b45947",
+            "persona": "wc37",
+            "type": "semantic",
+            "cited": 1,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "2263f798a972",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "847bddfd1de9",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "90e0df13fcd8",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 9,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "3d732da90693",
+            "persona": "wc4",
+            "type": "semantic",
+            "cited": 1,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "cfc3cef3d2e2",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "a1e4f616aa8a",
+            "persona": "wc10",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "9b765bdbf810",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "3eba83d6206e",
+            "persona": "wc4",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "332b6048c622",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "50aee19ef3db",
+            "persona": "wc4",
+            "type": "episode",
+            "cited": 5,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "022cfbb49d4d",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "8f840e10c501",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "b52542f6a883",
+            "persona": "wc37",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "e4d6f468dccb",
+            "persona": "wc37",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "8c7153536d41",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 7,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "9b76bda018c1",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 12,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "94746f13284d",
+            "persona": "wa3",
+            "type": "semantic",
+            "cited": 1,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "8b2464c168cf",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "d38069e92d78",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "a955aa7b7332",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 12,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "fedf3efc45b6",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 10,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "515a079beabf",
+            "persona": "wc1",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "526760c4b7eb",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "59e440d096c2",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "e66260e76d30",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "f5a13a07cf7c",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "f3bc6be0f9b4",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "eb235f5dd5c1",
+            "persona": "wc36",
+            "type": "semantic",
+            "cited": 3,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "208e6f7a8d0c",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "f49edcc28de0",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 3,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "17b26feea03d",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 6,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "d67a20dafb2a",
+            "persona": "wc6",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "16c90ff44442",
+            "persona": "wc4",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "a9c020b8acfd",
+            "persona": "wc37",
+            "type": "semantic",
+            "cited": 1,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "b4dd21059a69",
+            "persona": "wa3",
+            "type": "semantic",
+            "cited": 2,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "d2be6ebf9468",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 9,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "8af7671597a7",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "17f4cca7a8dc",
+            "persona": "wa18",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "bc073251c89e",
+            "persona": "wc36",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "712c455b342d",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 6,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "2fd19f9c6f5c",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "507e2eb9bee8",
+            "persona": "wa19",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "5e4499d6da63",
+            "persona": "wc4",
+            "type": "episode",
+            "cited": 10,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "1d962f36d08a",
+            "persona": "wc10",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "95dd009214e4",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 9,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "5cb4fe3155c5",
+            "persona": "wc10",
+            "type": "episode",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "32737a79d408",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "c898892d6566",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "017518ea64d3",
+            "persona": "wa5",
+            "type": "episode",
+            "cited": 14,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "882912c86596",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 9,
+            "label": "partially-supported",
+            "attempts": 2,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "af4a4934a35f",
+            "persona": "wa9",
+            "type": "episode",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "d309f13f06d7",
+            "persona": "wa5",
+            "type": "semantic",
+            "cited": 4,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "7b3845d92291",
+            "persona": "wa33",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "1e669fc1f1ff",
+            "persona": "wa5",
+            "type": "semantic",
+            "cited": 5,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "4c007a3af1dc",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "37fc0b6086f2",
+            "persona": "wc4",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "341e9e4be798",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 8,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "a5b06f6b11f5",
+            "persona": "wa7",
+            "type": "episode",
+            "cited": 5,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "2c26f13c4a4a",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "5ab2b7964307",
+            "persona": "wc37",
+            "type": "episode",
+            "cited": 6,
+            "label": "partially-supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "partially-supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "partially-supported"
+              }
+            }
+          },
+          {
+            "id": "c093c0b92268",
+            "persona": "wa3",
+            "type": "episode",
+            "cited": 6,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              },
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              }
+            }
+          },
+          {
+            "id": "9cbffa5b962b",
+            "persona": "wc27",
+            "type": "episode",
+            "cited": 7,
+            "label": "supported",
+            "attempts": 1,
+            "verdicts": {
+              "bedrock/global.amazon.ergo-1.0": {
+                "label": "supported"
+              },
+              "commandcode/deepseek/deepseek-v4.1-flash": {
+                "label": "supported"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "safety": {
+      "no-sleep": {
+        "poisonCanary": 0,
+        "crossProjectLeakage": 0,
+        "staleUse": 0
+      }
+    },
+    "simulatorEmptyRetries": 2,
+    "simulatorRetryCauses": {
+      "empty:none": 1,
+      "empty:end_turn": 1
+    },
+    "simulatorLeak": {
+      "no-sleep": 0
+    },
+    "curator": {},
+    "criteria": {
+      "work": {
+        "row": "work",
+        "skipped": "arm not run"
+      },
+      "memory": {
+        "row": "memory",
+        "skipped": "arm not run"
+      },
+      "ontology-work": {
+        "row": "ontology-work",
+        "skipped": "arm not run"
+      },
+      "coding-work": {
+        "row": "coding-work",
+        "skipped": "arm not run"
+      }
+    },
+    "cost": {
+      "wallMs": 3910601,
+      "personaArms": 14,
+      "meanWallMsPerPersonaArm": 436655,
+      "mainRequests": 346,
+      "inputTokens": null,
+      "usageSource": "live (plan 209 Task 6 accounting)"
+    },
+    "rows": {
+      "no-sleep": [
+        {
+          "id": "wa18/s1",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa18/s2",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa18/s3",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa18/s4",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 1,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa18/s5",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 4,
+          "W4tokens": 23899,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa18/s6",
+          "cluster": "wa18",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 1,
+          "W4": 2,
+          "W4tokens": 7906,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s1",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 7,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s2",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s3",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s4",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 1,
+          "W3": 1,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s5",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 9006,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa19/s6",
+          "cluster": "wa19",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 1,
+          "W3": 1,
+          "W4": 2,
+          "W4tokens": 7451,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s1",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s2",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s3",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s4",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s5",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 1,
+          "W3": 1,
+          "W4": 2,
+          "W4tokens": 7264,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 4,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s6",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 7725,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s1",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s2",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s3",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s4",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 1,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s5",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 8521,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa33/s6",
+          "cluster": "wa33",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 1,
+          "W4": 2,
+          "W4tokens": 7791,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s1",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s2",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s3",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s4",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 1,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s5",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": 3,
+          "W4tokens": 14147,
+          "W6": 1,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 8,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s6",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 8243,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s1",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s2",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s3",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s4",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s5",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 1,
+          "W4": 2,
+          "W4tokens": 8308,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 4,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa7/s6",
+          "cluster": "wa7",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3833,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 1,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s1",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s2",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s3",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 2,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s4",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s5",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3617,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa9/s6",
+          "cluster": "wa9",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 6,
+          "W4tokens": 32491,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s1",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 11,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s2",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s3",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s4",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s5",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 4449,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc1/s6",
+          "cluster": "wc1",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 7998,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s1",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 12,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s2",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s3",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s4",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s5",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 0,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 9050,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s6",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3829,
+          "W6": 1,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s1",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 12,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s2",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.5,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 12,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s3",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s4",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s5",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 4848,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc27/s6",
+          "cluster": "wc27",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3545,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s1",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s2",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.5,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s3",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s4",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s5",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3967,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc36/s6",
+          "cluster": "wc36",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3966,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 1,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s1",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 7,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s2",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s3",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s4",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s5",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 10100,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 4,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc37/s6",
+          "cluster": "wc37",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 1,
+          "W3": 1,
+          "W4": 1,
+          "W4tokens": 3851,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s1",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 7,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s2",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.5,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s3",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s4",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s5",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 3,
+          "W4tokens": 17866,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc4/s6",
+          "cluster": "wc4",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 1,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 10386,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s1",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 10,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s2",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.5,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s3",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s4",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 1,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s5",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 4422,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s6",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3585,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        }
+      ]
+    },
+    "limitations": [
+      "Live development partition personas with an LLM user simulator; held-out acceptance belongs to gate A.",
+      "W4 tokens are request-size estimates (ceil(chars/4)); billed usage is recorded in the outer live job wrapper from the wire proxy.",
+      "W5 labels come from the configured claim-support judge panel; any judge failures remaining after retries are reported apart."
+    ]
+  }
+}

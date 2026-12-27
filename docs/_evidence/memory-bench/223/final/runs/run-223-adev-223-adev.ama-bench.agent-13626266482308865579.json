@@ -1,0 +1,43 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adev.ama-bench.agent",
+  "attemptId": "223-adev.ama-bench.agent@1",
+  "arm": "agent",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 40000000,
+  "usageSource": "wire-proxy",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "status": "failed",
+  "inputTokens": 2993159,
+  "cacheReadTokens": 1595426,
+  "outputTokens": 99612,
+  "usageComplete": false,
+  "usageMissingExchanges": 3,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 2954872,
+      "cacheReadTokens": 1595426,
+      "outputTokens": 83137,
+      "exchanges": 166,
+      "usageMissingExchanges": 3
+    },
+    "judges": {
+      "inputTokens": 38287,
+      "cacheReadTokens": 0,
+      "outputTokens": 16475,
+      "exchanges": 72,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "QuotaExhausted",
+    "message": "Provider usage limit reached"
+  }
+}

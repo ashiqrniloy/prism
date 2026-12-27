@@ -78,6 +78,8 @@ function recordingObserver(requests: ProviderRequest[], options: { failOnCall?: 
           sourceEntryIds: ids,
         }),
       );
+      // Two calls in one reply: the pass ends without a closing request.
+      yield providerToolCall(toolCallContent(`t${requests.length}`, "record_task_state", { goal: "Observe" }));
       yield providerDone();
     },
   };

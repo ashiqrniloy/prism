@@ -2503,7 +2503,7 @@ This phase was re-scoped on 2026-10-10, from "Prism Code on the SDK" to a refere
       - recall modes (lookup, gather, chronology, history);
       - calibrated confidence with partial results;
     - candidates earn trust by use.
-  - **Sleep:** offline consolidation, on demand or host-scheduled. It covers semanticization, procedure extraction, trigger acquisition and extinction, conflict resolution and forgetting, and runs incrementally under leases.
+  - **Sleep:** offline consolidation, on demand or host-scheduled. It covers semanticization, procedure extraction, trigger acquisition and extinction, conflict resolution and forgetting, and runs incrementally under leases. Its goal is a smaller store with recall held, not higher accuracy (owner, 2026-12-26): it packs every note in fewer bytes and deletes nothing for it (plan 223.1).
   - **Deletion:** every tier separates surface, index and verbatim backing. Surface is tombstoned; chunks are deleted when nothing references them; the transcript is never deleted by memory.
   - **The ontology is not memory:** concepts, subject binding, concept-first recall and source ingest move out of the fabric into the wiki (`@arnilo/prism-knowledge/wiki`), a separate knowledge package. It reads LTM through a read-only port, may cite LTM notes, and follows LTM deletions deterministically.
   - **Packaging:** `@arnilo/prism-memory-system` absorbs `memory-observational` and `memory-fabric` (no aliases), and its `core` subpath is the former `memory-core`; `memory-rag` and the wiki become `@arnilo/prism-knowledge/rag` and `/wiki`, and `memory-compaction` is `@arnilo/prism-extensions/compaction` (owner decision 2026-11-09).

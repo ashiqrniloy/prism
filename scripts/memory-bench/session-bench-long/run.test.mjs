@@ -1,8 +1,10 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
 import { resolveMemorySystemComponents } from "../../../packages/memory/system/src/components.ts";
 import { isDurableOrUserStatement as productIsDurableOrUserStatement } from "../../../packages/memory/system/src/session/attribution.ts";
 import { SessionBenchArmRetired } from "../session-bench/arms/prism.mjs";
+import { DEFERRED_TOOL_CALL_TEXT } from "../session-bench/run.mjs";
 import { dependencyEvidence } from "./agents.mjs";
 import { LONG_ARMS, LONG_RETIRED_ARMS, longArmMemoryConfig, MEMORY_SYSTEM_ARMS, oracleNotes } from "./arms.mjs";
 import { REVOKE_CLASS } from "./checks.mjs";
@@ -203,3 +205,54 @@ test("the amnesic D4 floor is 60%, D2 and D2R stay at 70% (plan 218.5 Task 7, ow
   const { LIVE_GUARDRAILS } = await import("./guardrails.mjs");
   assert.deepEqual({ ...LIVE_GUARDRAILS.amnesicFailRateMin }, { D2: 0.7, D4: 0.6, [REVOKE_CLASS]: 0.7 });
 });
+
+test("one_tool_call_per_turn_holds_after_a_compaction_on_both_gate_arms", async () => {
+  // Plan 223 Task 1: past its first compaction a session gives every call an id of its own, and the rule, which knew the
+  // provider's ids, let the A-dev smoke's task 8 read three files in one turn.
+  const session = createSession("sbl-sc-05");
+  for (const arm of ["memory-off-llm", "STM-only"]) {
+    let sent = false;
+    let entries = [];
+    const run = await runLongArmSession({
+      session,
+      arm,
+      providers: (state) => {
+        const agent = longAgentMock(state);
+        const parallel = {
+          ...agent,
+          async *generate(request) {
+            if (state.task !== 8 || sent) return yield* agent.generate(request);
+            sent = true;
+            for (const [id, name, args] of [
+              ["p1", "read_file", { path: "docs/runbook-search.md" }],
+              ["p2", "read_messages", { channel: "#ops-gateway-8" }],
+              ["p3", "read_file", { path: "docs/runbook-notifier.md" }],
+            ])
+              yield providerToolCall(toolCallContent(id, name, args));
+            yield providerDone();
+          },
+        };
+        return [parallel, longWorkerMock()];
+      },
+      model: { provider: "mock", model: "main" },
+      workerModel: "worker/session-bench",
+      toolCallsPerTurn: 1,
+      maxTasks: 8,
+      inspect: async ({ store, sessionIds }) => {
+        entries = (await Promise.all(sessionIds.map((id) => store.list(id)))).flat();
+      },
+    });
+    const at = entries.findIndex((entry) => entry.message?.content.filter((block) => block.type === "tool_call").length === 3);
+    assert.ok(
+      entries.slice(0, at).some((entry) => entry.kind === "compaction"),
+      `${arm}: a compaction came before the parallel turn`,
+    );
+    assert.equal(run.meter.deferredToolCalls, 2, arm);
+    const answers = entries.slice(at + 1, at + 4).map((entry) => JSON.stringify(entry.message?.content));
+    assert.deepEqual(
+      answers.map((text) => text.includes(DEFERRED_TOOL_CALL_TEXT)),
+      [false, true, true],
+      `${arm}: the first call ran, the others were answered`,
+    );
+  }
+}, 120_000);

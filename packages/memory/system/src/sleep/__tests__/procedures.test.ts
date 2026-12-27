@@ -13,7 +13,7 @@ import { EVIDENCE_RELATION } from "../../ltm/lessons.js";
 import { exportedRecords } from "../../ltm/lifecycle/index.js";
 import { createMemory } from "../../ltm/memory.js";
 import { type MemoryEpisode, parseMemoryNoteMetadata } from "../../ltm/types.js";
-import { parseProcedure, proceduresPrompt } from "../procedures-prompt.js";
+import { declinesProcedure, parseProcedure, proceduresPrompt } from "../procedures-prompt.js";
 
 function fakeModel(reply: (prompt: string, call: number) => unknown) {
   const prompts: string[] = [];
@@ -111,6 +111,7 @@ describe("Sleep procedures job (plan 221 Task 5)", () => {
       procedures: 1,
       superseded: 0,
       none: 0,
+      malformed: 0,
       unsupported: 0,
       refused: 0,
       kept: 0,
@@ -263,6 +264,19 @@ describe("procedures prompt (plan 221 Task 5)", () => {
     assert.equal(parseProcedure(JSON.stringify({ procedure: { ...PROCEDURE, replaces: "P2" } }), sizes), undefined);
     assert.equal(parseProcedure(JSON.stringify({ procedure: { ...PROCEDURE, when: { paths: ["/etc/*"] } } }), sizes), undefined);
     assert.equal(parseProcedure("not json", sizes), undefined);
+    // Plan 223 Task 0.6: an empty optional list is absent (Nemotron 3 Super fills every field), not a reason to drop the proposal.
+    const filled = { ...PROCEDURE, when: { ...PROCEDURE.when, paths: [] }, preconditions: [] };
+    const parsed = parseProcedure(JSON.stringify({ procedure: filled }), sizes);
+    assert.equal(parsed?.text, PROCEDURE.text);
+    assert.equal(parsed?.preconditions, undefined);
+    assert.equal(parsed?.when.paths, undefined);
+    assert.equal(
+      parseProcedure(JSON.stringify({ procedure: { ...PROCEDURE, when: { paths: [] } } }), sizes),
+      undefined,
+      "an empty when stays refused",
+    );
+    assert.equal(declinesProcedure('{"procedure":null}'), true);
+    assert.equal(declinesProcedure("not json"), false, "a malformed reply is not a decline");
   });
 
   it("prompt_shows_sessions_by_label_and_stored_procedures", () => {

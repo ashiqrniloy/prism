@@ -2,7 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAgent, type ModelConfig, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
-import { providerConformance } from "@arnilo/prism/provider-kit";
+import { providerConformance, providerPackage } from "@arnilo/prism/provider-kit";
 import { packageConformance } from "@arnilo/prism/testing";
 import anthropicDefinition, {
   ANTHROPIC_DEFAULT_API_KEY_REF,
@@ -407,5 +407,57 @@ describe("@arnilo/prism-ai/anthropic package", () => {
         await agent.dispose();
       }
     });
+  });
+
+  it("a_run_that_compacts_between_turns_never_sends_a_body_without_messages", async () => {
+    // A-dev smoke (plan 223): the newest tool result alone was over the kept tail, so only the summary was left. It is a
+    // system message, the body had no `messages`, and the API answered 400.
+    const bodies: { messages?: { role: string }[]; system?: unknown }[] = [];
+    const toolUse = [
+      { type: "message_start", message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "dump", input: {} } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 3 } },
+      { type: "message_stop" },
+    ];
+    const agent = await createAgent({
+      model: { ...model, limits: { contextWindow: 20_000, maxOutputTokens: 500 } },
+      packages: [
+        providerPackage("anthropic-under-test", [
+          createAnthropicProvider({
+            apiKey: async () => "sk-ant-test",
+            fetch: (async (_input: unknown, init: RequestInit) => {
+              bodies.push(JSON.parse(String(init.body)));
+              if (bodies.length > 1) return ok();
+              const text = toolUse.map((data) => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+              return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
+            }) as typeof fetch,
+          }),
+        ]),
+      ],
+      tools: {
+        add: [
+          {
+            name: "dump",
+            description: "Return a large log dump.",
+            parameters: { type: "object", properties: {} },
+            execute: (_args: unknown, context: { readonly toolCallId: string }) => ({
+              toolCallId: context.toolCallId,
+              name: "dump",
+              value: "x".repeat(64_000),
+            }),
+          },
+        ],
+      },
+    });
+    const result = await (await agent.session()).run("read the dump");
+    await agent.dispose();
+    assert.equal(result.status, "completed", JSON.stringify(result.error));
+    assert.equal(bodies.length, 2);
+    assert.match(JSON.stringify(bodies[1]?.system), /Summary/i, "the compaction ran");
+    assert.deepEqual(
+      bodies[1]?.messages?.map((message) => message.role),
+      ["user"],
+    );
   });
 });

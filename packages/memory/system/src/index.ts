@@ -150,6 +150,7 @@ function lateSessionRecall(get: () => SessionRecall | undefined): SessionRecall 
     recordNotes: async (session, via, noteIds) => get()?.recordNotes?.(session, via, noteIds),
     defersCandidateUse: (session) => get()?.defersCandidateUse?.(session) ?? false,
     scope: (session) => get()?.scope?.(session),
+    refusedSource: async (session) => get()?.refusedSource?.(session),
   };
 }
 

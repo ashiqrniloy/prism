@@ -28,11 +28,11 @@
     "unmeasuredPolicy": "Every candidate that wave 1 did not measure is recorded `unmeasured`: not removed, and not moved to the experimental tier by this plan. Opt-in variants stay opt-in at their current defaults and default-on features stay on, as the plan's amendment of 2026-11-08 already says for the cancelled-wave rows. Plan 223 Task 3 lists them with no claim."
   },
   "totals": {
-    "ledgerRows": 121,
+    "ledgerRows": 122,
     "measured": 9,
     "inertRemoval": 11,
     "transferred": 40,
-    "unmeasured": 43,
+    "unmeasured": 44,
     "accepted": 18
   },
   "removals": [
@@ -484,6 +484,14 @@
       "arm": "full-r-noprobation",
       "verdict": "keep: without probation the use-verified share falls -23.24 [-31.59, -14.6] (3 of 140 notes verified vs 27 of 112) and needed-note delivery D -12.93 [-16.52, -9.31]; W1-W3 show no detectable change (plan 223 Task 0.5, Haiku; removal minus full-r)",
       "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "gate": "Plan 223 Task 1 (owner)",
+      "plan": "223",
+      "arm": "RT-assoc",
+      "verdict": "keep on (owner, 2026-12-26): removal is worse on W2 and does not pass the switch-off rule; pooled agent-work score -1.8 [-5.2, 1.6] without it",
+      "date": "2026-12-26"
     }
   ],
   "features": [
@@ -2245,6 +2253,17 @@
     },
     {
       "feature": "om.episode-scope",
+      "group": "om",
+      "ledgerStatus": "unmeasured",
+      "candidate": true,
+      "section": "unmeasured",
+      "verdict": "unmeasured",
+      "reason": "unmeasured: no wave-1 arm exercises it",
+      "unmeasuredKind": "no-arm",
+      "stays": "at its current default"
+    },
+    {
+      "feature": "om.linked-sources",
       "group": "om",
       "ledgerStatus": "unmeasured",
       "candidate": true,

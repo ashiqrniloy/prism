@@ -155,7 +155,7 @@ export const DEFERRED_TOOL_CALL_TEXT =
  * input (W minus the request's tokens), at most the worker model's own output limit, as a provider serving a W-token
  * model allows; the main agent keeps the fixed 2,048-token reserve. Without it every call has the fixed reserve.
  */
-export function windowedProviders(providers, { window, meter, deferred, workerReasoningEffort, workerOutput, workerMaxOutputTokens }) {
+export function windowedProviders(providers, { window, meter, workerReasoningEffort, workerOutput, workerMaxOutputTokens }) {
   const cap = window - MAX_OUTPUT_TOKENS;
   let previous = "";
   return providers.map((provider) => ({
@@ -204,18 +204,8 @@ export function windowedProviders(providers, { window, meter, deferred, workerRe
       }
       let outputChars = 0;
       let usage;
-      // One tool call per turn (Task 12, owner 2026-11-19): a main-agent turn's calls after its first are marked here
-      // and answered with DEFERRED_TOOL_CALL_TEXT by the workspace tools; the model's own output is never changed.
-      const ids = new Set();
-      const note = (id) => {
-        if (!deferred || !main || !id || ids.has(id)) return;
-        if (ids.size >= 1) deferred.add(id);
-        ids.add(id);
-      };
       try {
         for await (const chunk of provider.generate(request)) {
-          if (chunk.type === "tool_call") note(chunk.call?.id);
-          else if (chunk.type === "tool_call_delta") note(chunk.delta?.id ?? chunk.id);
           if (chunk.type === "error") {
             meter.providerErrors++;
             if (!main) noteWorkerError(meter, chunk.error, request.signal);
@@ -284,7 +274,11 @@ export function traceEvent(event) {
 }
 
 /**
- * One tool call per turn for every tool (2026-11-19): a memory package's tool past the first call of a main-agent turn
+ * One tool call per turn (Task 12, owner 2026-11-19). A turn's calls after its first are marked from the stored reply, so
+ * by the ids the tools see: the kernel gives every call its own id once a session has compacted (plan 243), and marking the
+ * provider's ids left parallel calls running from then on (plan 223 Task 1). The model's own output is never changed.
+ *
+ * It covers every tool (2026-11-19): a memory package's tool past the first call of a main-agent turn
  * (`memory.recall`) gets the fixed answer through `tool.call` `respond`, as the workspace tools do in `prismTools`.
  */
 export const deferredCallsPackage = (state, meter) =>
@@ -293,6 +287,11 @@ export const deferredCallsPackage = (state, meter) =>
     version: "0.0.0",
     requires: { api: 3 },
     setup(prism) {
+      prism.hooks.on("model.response", (message) => {
+        const calls = message.content.filter((block) => block.type === "tool_call");
+        for (const call of calls.slice(1)) state.deferred?.add(call.id);
+        return undefined;
+      });
       prism.hooks.on("tool.call", (call) => {
         if (!state.deferred?.has(call.callId) || MAIN_TOOLS.has(call.name)) return undefined;
         meter.deferredToolCalls++;
@@ -491,7 +490,6 @@ export async function runArmSession({
   const wrapped = windowedProviders(providers(state), {
     window: effectiveWindow,
     meter,
-    deferred,
     workerReasoningEffort,
     workerOutput,
     workerMaxOutputTokens: workerSpec?.limits?.maxOutputTokens,

@@ -1,0 +1,109 @@
+{
+  "kind": "223-sleep-long-run",
+  "journal": {
+    "campaignId": "campaign-c351a3416cb3",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 12323474,
+    "attempts": [
+      {
+        "attemptId": "223-sleeps.hy4f.acquisition.no-sleep@1",
+        "jobId": "223-sleeps.hy4f.acquisition.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 3517469
+      },
+      {
+        "attemptId": "223-sleeps.hy4f.recurring-failure.no-sleep@1",
+        "jobId": "223-sleeps.hy4f.recurring-failure.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 1180738
+      },
+      {
+        "attemptId": "223-sleeps.hy4f.scale.no-sleep@1",
+        "jobId": "223-sleeps.hy4f.scale.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 1665702
+      },
+      {
+        "attemptId": "223-sleeps.hy4f.acquisition.full@1",
+        "jobId": "223-sleeps.hy4f.acquisition.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 3788666
+      },
+      {
+        "attemptId": "223-sleeps.hy4f.recurring-failure.full@1",
+        "jobId": "223-sleeps.hy4f.recurring-failure.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 1006585
+      },
+      {
+        "attemptId": "223-sleeps.hy4f.scale.full@1",
+        "jobId": "223-sleeps.hy4f.scale.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 200500000,
+        "confirmedInputTokens": 1164314
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-sleeps.hy4f.recurring-failure.no-sleep",
+      "attemptId": "223-sleeps.hy4f.recurring-failure.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1180738
+    },
+    {
+      "id": "223-sleeps.hy4f.scale.no-sleep",
+      "attemptId": "223-sleeps.hy4f.scale.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1665702
+    },
+    {
+      "id": "223-sleeps.hy4f.acquisition.no-sleep",
+      "attemptId": "223-sleeps.hy4f.acquisition.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3517469
+    },
+    {
+      "id": "223-sleeps.hy4f.recurring-failure.full",
+      "attemptId": "223-sleeps.hy4f.recurring-failure.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1006585
+    },
+    {
+      "id": "223-sleeps.hy4f.scale.full",
+      "attemptId": "223-sleeps.hy4f.scale.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1164314
+    },
+    {
+      "id": "223-sleeps.hy4f.acquisition.full",
+      "attemptId": "223-sleeps.hy4f.acquisition.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3788666
+    }
+  ]
+}

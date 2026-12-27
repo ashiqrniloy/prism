@@ -302,7 +302,6 @@ export async function runLongArmSession({
   const wrapped = windowedProviders(providers(state), {
     window,
     meter,
-    deferred,
     workerReasoningEffort,
     workerOutput,
     workerMaxOutputTokens: workerSpec?.limits?.maxOutputTokens,

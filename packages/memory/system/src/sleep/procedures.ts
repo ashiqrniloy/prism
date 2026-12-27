@@ -31,7 +31,7 @@ import type { MemoryNoteScope } from "../ltm/types.js";
 import { readSleepPosition } from "./cursor.js";
 import type { SleepCursorPosition, SleepJob, SleepJobRun, SleepUsage } from "./jobs.js";
 import { addUsage, askSleepModel } from "./model.js";
-import { PROCEDURES_SYSTEM, type ProposedProcedure, parseProcedure, proceduresPrompt } from "./procedures-prompt.js";
+import { declinesProcedure, PROCEDURES_SYSTEM, type ProposedProcedure, parseProcedure, proceduresPrompt } from "./procedures-prompt.js";
 import { type ScannedNote, scanScopeNotes } from "./scan.js";
 
 /** `sleep.procedures.minEpisodes`: successful episodes, from at least 2 sessions, a procedure must repeat in. */
@@ -144,7 +144,7 @@ export function createProceduresJob(deps: ProceduresDeps): SleepJob<ProceduresIt
       let calls = 0;
       let usage: SleepUsage | undefined;
       let resume: SleepCursorPosition | undefined;
-      const detail = { clusters: 0, procedures: 0, superseded: 0, none: 0, unsupported: 0, refused: 0, kept: 0 };
+      const detail = { clusters: 0, procedures: 0, superseded: 0, none: 0, malformed: 0, unsupported: 0, refused: 0, kept: 0 };
       // The write gate's reason per refused proposal, counted (a code, never the procedure's text).
       const refusedBy: Record<string, number> = {};
       scopes: for (const item of items) {
@@ -188,7 +188,11 @@ export function createProceduresJob(deps: ProceduresDeps): SleepJob<ProceduresIt
           read += cluster.episodes.length;
           const proposal = parseProcedure(answer.text, { episodes: cluster.episodes.length, procedures: cluster.procedures.length });
           if (proposal === undefined) {
-            detail.none += 1;
+            if (declinesProcedure(answer.text)) detail.none += 1;
+            else {
+              detail.malformed += 1;
+              rejected += 1;
+            }
             continue;
           }
           const result = await writeProposal(deps.write, item, cluster, proposal, minEpisodes, budget.signal);

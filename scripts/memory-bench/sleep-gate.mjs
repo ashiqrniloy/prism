@@ -19,13 +19,19 @@
  * 18 sessions (six sleeps) and whose scale fixture holds the tools its procedures name. It is a development reading beside
  * gate M-5's closed verdict, with its own owner record, manifests, journal and reports ({@link M5_LONG_EVIDENCE}).
  *
+ * Plan 223.1 Task 7 adds `--sizes <stores>`: the used bytes of kept store pairs (`{,m41/}{no-sleep,full}/<persona>.sqlite`),
+ * offline. Both arms are read in the current layout, so what the layout saves is a number of its own, never Sleep's.
+ *
+ *   timeout 600 bun scripts/memory-bench/sleep-gate.mjs --sizes <stores>
+ *
  * Every paid job runs through `campaign.mjs` (journal, quota windows, checkpoints) and the work-outcome child
  * (`work-outcome/live.mjs`; a family job goes on to `m41-run.mjs`), from the pinned tree {@link M5_WORKTREE}. Evidence
  * is counts, ids and hashes.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileFingerprint, MEMORY_PRODUCT_PATHS, sourceFingerprint } from "./acceptance.mjs";
 import { stableHash } from "./journal.mjs";
@@ -71,11 +77,11 @@ export const M5_LONG_WORKTREE = ".";
 export const M5_LONG_REVISION = "34dcdf6889ca36222866c259750f96ca6b9cb403";
 /**
  * What the long phase's pinned tree carries over its revision: the Bedrock provider fix Nemotron needs (owner, 2026-12-24)
- * and recalled memory staying after the request it was recalled for (2026-12-25). The sha256 of `git diff HEAD` over the paths; the patch is `product-fix.patch` beside the evidence.
+ * recalled memory staying after the request it was recalled for, and Rehearsal and STM passes that go on until they are done (2026-12-25). The sha256 of `git diff HEAD` over the paths; the patch is `product-fix.patch` beside the evidence.
  */
 export const M5_LONG_PATCH = Object.freeze({
   paths: Object.freeze([...MEMORY_PRODUCT_PATHS, "packages/providers/bedrock/src"]),
-  sha256: "d8bd604be049740c572ad12735191e1d526ee7e675e01266cb6561bd1eae5925",
+  sha256: "e8d77ca5479fd58bd36aebb90262bbebec5e540e4722aab2b6eebfffaab3be56",
 });
 export const M5_LONG_HARNESS = "m41.1";
 export const isLongPhase = (phase) => phase === "long" || phase === "long-smoke";
@@ -105,14 +111,15 @@ export const M5_ROUTES = Object.freeze([...new Set([M5_LEG.answer, ...M5_PANEL])
  * and sleeps; DeepSeek v4.1 Flash on Command Code and Ergo 1.0 judge. The smokes ran Hy4 Flash on OpenCode Go (key `hy4f`)
  * and Command Code (`hy4c`). Two personas at once per job.
  */
-export const M5_LONG_LEG = Object.freeze({ key: "nem3c", answer: "bedrock/nvidia.nemotron-super-3-120b", provider: "bedrock" });
+export const M5_LONG_LEG = Object.freeze({ key: "nem3d", answer: "bedrock/nvidia.nemotron-super-3-120b", provider: "bedrock" });
 /**
  * What the long phase's stopped starts cost without a report, by their wire usage, plus the diagnosis replays: Hy4 Flash
  * $3.7 (credits spent), and Nemotron's `nem3` run $9.3, stopped on 2026-12-25 because the product re-added recalled
  * memory after every tool result and the simulated user repeated its opening. Then `nem3b`, stopped after 40 persona-arms
- * because Rehearsal wrote no episodes, and its replays: $5. Finished reports are counted themselves.
+ * because Rehearsal wrote no episodes, and its replays: $5. Then `nem3c`, stopped after 38 because short-term memory kept only
+ * the request, with its replays and the pre-flight of one persona per group: $6.5. Finished reports are counted themselves.
  */
-export const M5_LONG_UNREPORTED_USD = 18;
+export const M5_LONG_UNREPORTED_USD = 24.5;
 /** USD per 1M tokens on Bedrock, us-east-1 (2026-12-24); the model has no prompt cache. */
 const NEMOTRON_RATES = Object.freeze({ input: 0.15, cacheRead: 0.15, output: 0.65 });
 export const M5_LONG_PANEL = Object.freeze(["commandcode/deepseek/deepseek-v4.1-flash", "bedrock/global.amazon.ergo-1.0"]);
@@ -121,7 +128,7 @@ export const m5Panel = (phase) => (isLongPhase(phase) ? M5_LONG_PANEL : M5_PANEL
 export const m5Routes = (phase) => [...new Set([m5Leg(phase).answer, ...m5Panel(phase)])];
 /** Suites and their personas (dev partitions): the gate's, and the smoke's (owner: two personas, both arms). */
 export const M5_SUITES = Object.freeze({
-  // The long phase reads 12 acquisition personas, so both arms fit the $50 cap (owner, 2026-12-25).
+  // The long phase reads 12 acquisition personas, so both arms fit the cap (owner, 2026-12-25).
   acquisition: Object.freeze({ kind: "family", gate: 24, smoke: 1, long: 12, "long-smoke": 0 }),
   scale: Object.freeze({ kind: "family", gate: 24, smoke: 1, long: 24, "long-smoke": 1 }),
   // The W1-W4 non-regression families (coding and assistant), 7 each, as at gate M-4.1's N10.
@@ -156,8 +163,8 @@ export const M5_CEILING = Object.freeze({
 });
 /** Owner's cash cap over smoke, gate and one fix round (USD). */
 export const M5_CASH_CAP_USD = 75;
-/** The long-lived phase's cap at list prices (owner, 2026-12-24). */
-export const M5_LONG_CASH_CAP_USD = 50;
+/** The long-lived phase's cap at list prices (owner: $50 on 2026-12-24, raised to $70 on 2026-12-25). */
+export const M5_LONG_CASH_CAP_USD = 70;
 export const M5_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/sleep-gate.mjs",
   "scripts/memory-bench/work-outcome/sleep-cadence.mjs",
@@ -522,7 +529,7 @@ export async function preflightM5(manifest, options = {}) {
 export async function m5LongUsd(report) {
   const { armTokens, reportUsd } = await import("./deferred-mt.mjs");
   const { usageCostUsd } = await import("./power.mjs");
-  const rates = /\.nem3[bc]?\./.test(report.jobId ?? "") ? NEMOTRON_RATES : undefined;
+  const rates = /\.nem3[bcd]?\./.test(report.jobId ?? "") ? NEMOTRON_RATES : undefined;
   return { arm: usageCostUsd(armTokens(report).arm, rates).listUsd, judges: reportUsd(report).judges };
 }
 
@@ -546,12 +553,80 @@ export async function m5BudgetGate(job, { root = ".", spent, cap = M5_LONG_CASH_
   return usd >= cap ? { halt: true, status: "budget-exhausted", reason: `spent $${usd.toFixed(2)} of the $${cap} cap` } : undefined;
 }
 
+/**
+ * One store's used bytes, read on a temporary copy after a rewrite (free pages count for nothing): `kept`, as the file is,
+ * and `layout`, once the product has opened the copy and moved it to its current layout. A packed store stays packed.
+ */
+export async function m5StoreSize(path) {
+  const { measureStore } = await import("./consolidate-sim.mjs");
+  const { createSqliteMemoryStores } = await import("@arnilo/prism-memory-system/core/sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "prism-sleep-sizes-"));
+  try {
+    const copy = join(dir, "notes.sqlite");
+    copyFileSync(path, copy);
+    if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
+    const kept = measureStore(copy).usedBytes;
+    const stores = await createSqliteMemoryStores({ path: copy });
+    await stores.close();
+    return { kept, layout: measureStore(copy).usedBytes };
+  } finally {
+    for (const file of readdirSync(dir)) unlinkSync(join(dir, file));
+    rmdirSync(dir);
+  }
+}
+
+/** Store pairs per family of run `nem3d`: the set design.md split into halves. */
+export const M5_SIZE_PAIRS = Object.freeze({ recurring: 12, w: 14, scale: 24 });
+
+/**
+ * Every persona's store pair under `dir`, by family and registered half (design.md): `{ id, family, half, noSleep, full }`,
+ * each arm as {@link m5StoreSize} reads it. A persona with one arm only is refused: a missing store is never a saving. So
+ * is a family that is not whole, because the halves alternate over the whole of it.
+ */
+export async function m5StoreSizes(dir, { pairs = M5_SIZE_PAIRS } = {}) {
+  const { FAMILIES, splitHalves } = await import("./consolidate-sim.mjs");
+  const readings = [];
+  for (const [family, { dir: sub, files }] of Object.entries(FAMILIES)) {
+    const ids = (arm) => {
+      const folder = join(dir, sub, arm);
+      return existsSync(folder)
+        ? readdirSync(folder)
+            .filter((file) => files.test(file))
+            .map((file) => file.slice(0, -".sqlite".length))
+            .sort()
+        : [];
+    };
+    const [noSleep, full] = M5_ARMS.map(ids);
+    if (JSON.stringify(noSleep) !== JSON.stringify(full)) throw new Error(`M5Sizes: ${family} has a persona without both arms`);
+    if (full.length !== (pairs[family] ?? 0))
+      throw new Error(`M5Sizes: ${family} has ${full.length} store pairs, not the registered ${pairs[family] ?? 0}`);
+    const { confirm } = splitHalves(full);
+    for (const id of full) {
+      readings.push({
+        id,
+        family,
+        half: confirm.includes(id) ? "confirm" : "dev",
+        noSleep: await m5StoreSize(join(dir, sub, "no-sleep", `${id}.sqlite`)),
+        full: await m5StoreSize(join(dir, sub, "full", `${id}.sqlite`)),
+      });
+    }
+  }
+  return readings;
+}
+
 if (import.meta.main) {
   try {
     const argv = process.argv.slice(2);
+    if (argv[0] === "--sizes") {
+      if (argv.length !== 2) throw new Error("M5Arguments: --sizes takes the stores' directory and nothing else");
+      const { m5UsedBytes } = await import("./m5-evidence.mjs");
+      console.log(JSON.stringify(m5UsedBytes(await m5StoreSizes(argv[1])), null, 1));
+      process.exit();
+    }
     for (const arg of argv)
       if (!["--manifest", "--smoke", "--rerun", "--rerun2", "--long"].includes(arg)) throw new Error(`M5Arguments: unknown flag ${arg}`);
-    if (!argv.includes("--manifest")) throw new Error("M5Arguments: --manifest [--smoke | --rerun | --rerun2 | --long [--smoke]]");
+    if (!argv.includes("--manifest"))
+      throw new Error("M5Arguments: --manifest [--smoke | --rerun | --rerun2 | --long [--smoke]], or --sizes <stores>");
     const phase = argv.includes("--long")
       ? argv.includes("--smoke")
         ? "long-smoke"

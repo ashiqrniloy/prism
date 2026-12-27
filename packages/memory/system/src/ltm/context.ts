@@ -613,6 +613,7 @@ export function createFabricContext(
                   fired: fired.fired,
                   raised: fired.raised,
                   caution: fired.caution,
+                  atStart: fired.atStart,
                   ...UNTRUSTED_ENVELOPE,
                 },
               });

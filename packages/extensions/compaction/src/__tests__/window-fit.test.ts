@@ -45,6 +45,8 @@ const toolCall = (id: string, callId: string): SessionEntry =>
     kind: "message",
     message: { role: "assistant", content: [toolCallContent(callId, "dump", {})] },
   });
+const systemTexts = (request: ProviderRequest) =>
+  JSON.stringify(request.messages.filter((item) => item.role === "system").map((item) => item.content));
 const tokens = (entries: readonly SessionEntry[]) => entries.reduce((sum, entry) => sum + estimateEntryTokens(entry), 0);
 
 describe("LLM compaction fits its kept tail to the window (plan 240 Task 5)", () => {
@@ -104,6 +106,108 @@ describe("LLM compaction fits its kept tail to the window (plan 240 Task 5)", ()
     assert.equal(entries[tight + 1]?.id, "a2");
   });
 
+  it("a_kept_tail_never_starts_on_a_tool_result_whatever_entry_sits_before_it", () => {
+    // A suspended call: the run's own entries sit between it and the result its resume appended (plan 223 Task 1).
+    const own = (id: string, kind: "label" | "compaction") => createSessionEntry({ id, sessionId: "s", timestamp, kind, label: id });
+    const cut = (entries: SessionEntry[], keepRecentTokens: number, options: object = {}) =>
+      entries[findLlmCompactionCutPoint(entries, { keepRecentTokens, ...options }) + 1]?.id;
+    const suspended = [
+      message("u1", "user", "task"),
+      toolCall("a1", "c1"),
+      own("paused", "label"),
+      toolResult("t1", "c1", "x".repeat(400)),
+    ];
+    assert.equal(cut(suspended, 10), "a1", "reaches back to the call");
+    assert.equal(cut(suspended, 10, { maxKeptTokens: 101 }), undefined, "or drops the result with it");
+    // The call sits before the previous compaction, where this cut does not reach: its result goes too.
+    const answered = [toolCall("a1", "c1"), own("before", "compaction"), toolResult("t1", "c1", "ok"), message("a2", "assistant", "done")];
+    assert.equal(cut(answered, 1_000, { startIndex: 2 }), "a2");
+  });
+
+  it("the_newest_tool_round_stays_whole_while_it_fits_60_percent_of_the_cap", () => {
+    // The A-dev smoke's task 8 (plan 223): one turn read a channel log and two runbooks, over the 40% share together, so the
+    // cut dropped all three results and the model had asked for them for nothing.
+    const reads = (sizes: readonly number[]) => [
+      message("u1", "user", "first task"),
+      message("a1", "assistant", "done"),
+      message("u2", "user", "read the three files"),
+      createSessionEntry({
+        id: "a2",
+        sessionId: "s",
+        timestamp,
+        kind: "message",
+        message: { role: "assistant", content: sizes.map((_, index) => toolCallContent(`c${index}`, "dump", {})) },
+      }),
+      ...sizes.map((size, index) => toolResult(`t${index}`, `c${index}`, "x".repeat(size))),
+    ];
+    const cut = (entries: SessionEntry[], extra: object = {}, options: object = {}) =>
+      prepareLlmCompaction({ entries, inputCapTokens: 28_928, ...extra }, { keepRecentTokens: 5_990, ...options }).entriesToKeep.map(
+        (entry) => entry.id,
+      );
+    const round = reads([28_437, 10_526, 12_607]);
+    assert.ok(tokens(round.slice(3)) > 28_928 * MAX_KEPT_SHARE);
+    assert.deepEqual(cut(round), ["a2", "t0", "t1", "t2"]);
+    assert.deepEqual(cut([...round, message("u3", "user", "steer")]), ["a2", "t0", "t1", "t2", "u3"], "input after it stays too");
+    // Over 60%, or once the provider refused the request for size: summarized, as before.
+    assert.deepEqual(cut(reads([48_000, 10_526, 12_607])), []);
+    assert.deepEqual(cut(round, { trigger: "overflow" }), []);
+    // A share the host chose is the bound.
+    assert.deepEqual(cut(round, {}, { maxKeptShare: 0.3 }), []);
+    // An answered round is history: only what fits the usual share stays.
+    assert.deepEqual(cut([...round, message("a3", "assistant", "read")]), ["a3"]);
+  });
+
+  it("a_model_that_repeats_a_60_percent_read_ends_on_its_limits_and_never_overflows", async () => {
+    const model: ModelConfig = { provider: "mock", model: "small", limits: { contextWindow: 20_500, maxOutputTokens: 500 } };
+    const cap = resolveInputCap({}, model);
+    const main: number[] = [];
+    let summaries = 0;
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        const text = JSON.stringify(request.messages);
+        if (text.includes(SUMMARIZATION_SYSTEM_PROMPT.slice(0, 60)) || !request.tools?.length) {
+          summaries += 1;
+          yield providerTextDelta("Fact. ".repeat(600));
+        } else {
+          main.push(estimateTextTokens(text));
+          assert.ok(
+            request.messages.some((item) => item.role !== "system"),
+            "a request always holds a conversation",
+          );
+          yield providerToolCall(toolCallContent(`c${main.length}`, "dump", {}));
+        }
+        yield providerDone();
+      },
+    };
+    const agent = await createAgent({
+      model,
+      packages: [providerPackage("mock-provider", [provider]), memoryCompaction({})],
+      tools: {
+        add: [
+          {
+            name: "dump",
+            description: "Return a large log dump.",
+            parameters: { type: "object", properties: {} },
+            // About 57% of the cap.
+            execute: (_args: unknown, context: { readonly toolCallId: string }) => ({
+              toolCallId: context.toolCallId,
+              name: "dump",
+              content: [{ type: "text" as const, text: "word ".repeat(9_000) }],
+            }),
+          },
+        ],
+      },
+    });
+    const result = await (await agent.session()).run("dump the logs");
+    await agent.dispose();
+    assert.equal(result.error?.code, "ERR_PRISM_RUN_LIMIT", JSON.stringify(result.error));
+    assert.match(result.error?.message ?? "", /maxRepeatedToolRounds/, "the default stall limit ends it");
+    assert.equal(main.length, 6, "every turn sent one request: no overflow retry");
+    assert.ok(Math.max(...main) <= cap, `${Math.max(...main)} of ${cap}`);
+    assert.ok(summaries <= 2 * main.length, `${summaries} summary calls`);
+  });
+
   it("llm_compaction_recovers_after_an_over_window_turn", async () => {
     const model: ModelConfig = { provider: "mock", model: "small", limits: { contextWindow: 8_000, maxOutputTokens: 500 } };
     const cap = resolveInputCap({}, model);
@@ -131,9 +235,11 @@ describe("LLM compaction fits its kept tail to the window (plan 240 Task 5)", ()
           yield { type: "error" as const, error: overflow };
           return;
         }
+        // The task stays in the request after a compaction, so a model that read the summary knows the dump was made.
+        const compacted = systemTexts(request).includes("the dump was large");
         const last = request.messages.at(-1);
         const userText = last?.role === "user" ? last.content.map((block) => (block.type === "text" ? block.text : "")).join("") : "";
-        if (userText.startsWith("dump")) {
+        if (userText.startsWith("dump") && !compacted) {
           yield providerToolCall(toolCallContent(`c${Date.now()}`, "dump", {}));
           yield providerDone();
           return;

@@ -1,0 +1,1434 @@
+{
+  "kind": "223-sleep-long-evidence",
+  "gate": "M-5",
+  "plan": "223",
+  "task": "0.6",
+  "harness": "m41.1",
+  "status": "a development reading beside gate M-5's closed verdict, never in place of it",
+  "partition": "dev",
+  "phase": "long",
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "live": true,
+  "reading": "full against no-sleep paired inside the one leg (bedrock/nvidia.nemotron-super-3-120b) on identical dev personas, clustered by persona; points, positive is better",
+  "rows": {
+    "Z1": {
+      "tests": {
+        "cross-session": {
+          "metrics": {
+            "W1": {
+              "metric": "W1",
+              "suite": "work-outcome",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "estimate": 3.57,
+                  "ciLow": -17.86,
+                  "ciHigh": 25,
+                  "p": 1,
+                  "leg": "nem3d",
+                  "n": 28
+                }
+              ]
+            },
+            "W2": {
+              "metric": "W2",
+              "suite": "work-outcome",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "estimate": 0,
+                  "ciLow": -11.43,
+                  "ciHigh": 12.86,
+                  "p": 1,
+                  "leg": "nem3d",
+                  "n": 70
+                }
+              ]
+            },
+            "W3": {
+              "metric": "W3",
+              "suite": "work-outcome",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "estimate": 6.12,
+                  "ciLow": -3.85,
+                  "ciHigh": 17.4,
+                  "p": 0.5,
+                  "leg": "nem3d",
+                  "n": 49
+                }
+              ]
+            },
+            "W4": {
+              "metric": "W4",
+              "suite": "work-outcome",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "estimate": -3.57,
+                  "ciLow": -71.52,
+                  "ciHigh": 57.14,
+                  "p": 1,
+                  "leg": "nem3d",
+                  "n": 28
+                }
+              ]
+            },
+            "RF": {
+              "metric": "RF",
+              "suite": "recurring-failure",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "estimate": 1.92,
+                  "ciLow": -14.74,
+                  "ciHigh": 18.59,
+                  "p": 0.9063,
+                  "leg": "nem3d",
+                  "n": 156
+                }
+              ]
+            },
+            "scale.success": {
+              "metric": "success",
+              "family": "scale",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "bedrock/nvidia.nemotron-super-3-120b",
+                  "leg": "nem3d",
+                  "n": 315,
+                  "clusters": 24,
+                  "unpaired": 71,
+                  "baseMean": 0.9397,
+                  "armMean": 0.9651,
+                  "estimate": 2.54,
+                  "ciLow": -0.34,
+                  "ciHigh": 6.42,
+                  "p": 0.2656
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Z2": {
+      "tests": {}
+    },
+    "Z3": {
+      "tests": {
+        "retrieval": {
+          "metric": "retrieved",
+          "family": "scale",
+          "arm": "full",
+          "vs": "no-sleep",
+          "models": [
+            {
+              "model": "bedrock/nvidia.nemotron-super-3-120b",
+              "leg": "nem3d",
+              "n": 432,
+              "clusters": 24,
+              "unpaired": 0,
+              "baseMean": 0.9745,
+              "armMean": 0.9699,
+              "estimate": -0.46,
+              "ciLow": -2.55,
+              "ciHigh": 1.85,
+              "p": 0.8477
+            }
+          ]
+        },
+        "store-bytes": {
+          "metric": "storeBytes",
+          "unit": "points of no-sleep's bytes saved",
+          "models": [
+            {
+              "model": "bedrock/nvidia.nemotron-super-3-120b",
+              "leg": "nem3d",
+              "n": 50,
+              "clusters": 50,
+              "baseMean": 0,
+              "armMean": -0.0653,
+              "estimate": -6.53,
+              "ciLow": -9.82,
+              "ciHigh": -3.56,
+              "p": 0.0001
+            }
+          ],
+          "readings": {
+            "scale:ns4": {
+              "noSleep": 720896,
+              "full": 729088
+            },
+            "scale:ns20": {
+              "noSleep": 737280,
+              "full": 749568
+            },
+            "scale:ns30": {
+              "noSleep": 716800,
+              "full": 716800
+            },
+            "scale:ns26": {
+              "noSleep": 684032,
+              "full": 753664
+            },
+            "scale:ns21": {
+              "noSleep": 712704,
+              "full": 737280
+            },
+            "scale:ns5": {
+              "noSleep": 712704,
+              "full": 712704
+            },
+            "scale:ns34": {
+              "noSleep": 700416,
+              "full": 733184
+            },
+            "scale:ns15": {
+              "noSleep": 704512,
+              "full": 724992
+            },
+            "scale:ns11": {
+              "noSleep": 724992,
+              "full": 761856
+            },
+            "scale:ns19": {
+              "noSleep": 716800,
+              "full": 729088
+            },
+            "scale:ns27": {
+              "noSleep": 712704,
+              "full": 724992
+            },
+            "scale:ns24": {
+              "noSleep": 737280,
+              "full": 745472
+            },
+            "scale:ns16": {
+              "noSleep": 729088,
+              "full": 753664
+            },
+            "scale:ns3": {
+              "noSleep": 704512,
+              "full": 761856
+            },
+            "scale:ns32": {
+              "noSleep": 761856,
+              "full": 761856
+            },
+            "scale:ns23": {
+              "noSleep": 720896,
+              "full": 749568
+            },
+            "scale:ns0": {
+              "noSleep": 700416,
+              "full": 704512
+            },
+            "scale:ns7": {
+              "noSleep": 704512,
+              "full": 737280
+            },
+            "scale:ns1": {
+              "noSleep": 712704,
+              "full": 724992
+            },
+            "scale:ns8": {
+              "noSleep": 712704,
+              "full": 741376
+            },
+            "scale:ns35": {
+              "noSleep": 729088,
+              "full": 757760
+            },
+            "scale:ns17": {
+              "noSleep": 708608,
+              "full": 737280
+            },
+            "scale:ns28": {
+              "noSleep": 704512,
+              "full": 733184
+            },
+            "scale:ns25": {
+              "noSleep": 696320,
+              "full": 737280
+            },
+            "work-outcome:wa18": {
+              "noSleep": 167936,
+              "full": 167936
+            },
+            "work-outcome:wa19": {
+              "noSleep": 159744,
+              "full": 172032
+            },
+            "work-outcome:wa3": {
+              "noSleep": 151552,
+              "full": 192512
+            },
+            "work-outcome:wa33": {
+              "noSleep": 147456,
+              "full": 163840
+            },
+            "work-outcome:wa5": {
+              "noSleep": 163840,
+              "full": 163840
+            },
+            "work-outcome:wa7": {
+              "noSleep": 159744,
+              "full": 221184
+            },
+            "work-outcome:wa9": {
+              "noSleep": 196608,
+              "full": 172032
+            },
+            "work-outcome:wc1": {
+              "noSleep": 172032,
+              "full": 188416
+            },
+            "work-outcome:wc10": {
+              "noSleep": 155648,
+              "full": 192512
+            },
+            "work-outcome:wc27": {
+              "noSleep": 188416,
+              "full": 184320
+            },
+            "work-outcome:wc36": {
+              "noSleep": 151552,
+              "full": 192512
+            },
+            "work-outcome:wc37": {
+              "noSleep": 176128,
+              "full": 184320
+            },
+            "work-outcome:wc4": {
+              "noSleep": 180224,
+              "full": 155648
+            },
+            "work-outcome:wc6": {
+              "noSleep": 155648,
+              "full": 159744
+            },
+            "recurring-failure:rf11": {
+              "noSleep": 331776,
+              "full": 393216
+            },
+            "recurring-failure:rf12": {
+              "noSleep": 417792,
+              "full": 344064
+            },
+            "recurring-failure:rf13": {
+              "noSleep": 344064,
+              "full": 315392
+            },
+            "recurring-failure:rf14": {
+              "noSleep": 389120,
+              "full": 421888
+            },
+            "recurring-failure:rf15": {
+              "noSleep": 319488,
+              "full": 352256
+            },
+            "recurring-failure:rf16": {
+              "noSleep": 389120,
+              "full": 397312
+            },
+            "recurring-failure:rf17": {
+              "noSleep": 303104,
+              "full": 413696
+            },
+            "recurring-failure:rf18": {
+              "noSleep": 385024,
+              "full": 385024
+            },
+            "recurring-failure:rf19": {
+              "noSleep": 319488,
+              "full": 430080
+            },
+            "recurring-failure:rf3": {
+              "noSleep": 339968,
+              "full": 372736
+            },
+            "recurring-failure:rf4": {
+              "noSleep": 331776,
+              "full": 389120
+            },
+            "recurring-failure:rf7": {
+              "noSleep": 335872,
+              "full": 380928
+            }
+          }
+        }
+      }
+    },
+    "Z4": {
+      "tests": {}
+    }
+  },
+  "beside": {
+    "sleep": {
+      "scale": {
+        "personas": 24,
+        "sleeps": 144,
+        "passes": 1152,
+        "failed": 0,
+        "modelFailures": 2,
+        "truncated": 0,
+        "calls": 1050,
+        "inputTokens": 848615,
+        "outputTokens": 175194,
+        "millis": 2729448,
+        "jobs": {
+          "forget": {
+            "read": 21159,
+            "written": 122,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 9891,
+            "written": 44,
+            "rejected": 0,
+            "calls": 539
+          },
+          "semanticize": {
+            "read": 1414,
+            "written": 199,
+            "rejected": 200,
+            "calls": 256
+          },
+          "procedures": {
+            "read": 1404,
+            "written": 64,
+            "rejected": 191,
+            "calls": 255
+          },
+          "triggers": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 9,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 6,
+        "maxPassTokens": 9624
+      },
+      "work-outcome": {
+        "personas": 14,
+        "sleeps": 28,
+        "passes": 56,
+        "failed": 0,
+        "modelFailures": 0,
+        "truncated": 0,
+        "calls": 38,
+        "inputTokens": 30768,
+        "outputTokens": 10875,
+        "millis": 100416,
+        "jobs": {
+          "forget": {
+            "read": 496,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 30,
+            "written": 1,
+            "rejected": 0,
+            "calls": 1
+          },
+          "semanticize": {
+            "read": 66,
+            "written": 25,
+            "rejected": 10,
+            "calls": 22
+          },
+          "procedures": {
+            "read": 45,
+            "written": 6,
+            "rejected": 9,
+            "calls": 15
+          },
+          "triggers": {
+            "read": 6,
+            "written": 3,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 2,
+        "maxPassTokens": 2713
+      },
+      "recurring-failure": {
+        "personas": 12,
+        "sleeps": 72,
+        "passes": 144,
+        "failed": 0,
+        "modelFailures": 0,
+        "truncated": 0,
+        "calls": 105,
+        "inputTokens": 135629,
+        "outputTokens": 36040,
+        "millis": 471358,
+        "jobs": {
+          "forget": {
+            "read": 1929,
+            "written": 21,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 93,
+            "written": 8,
+            "rejected": 0,
+            "calls": 3
+          },
+          "semanticize": {
+            "read": 536,
+            "written": 66,
+            "rejected": 67,
+            "calls": 81
+          },
+          "procedures": {
+            "read": 73,
+            "written": 2,
+            "rejected": 19,
+            "calls": 21
+          },
+          "triggers": {
+            "read": 44,
+            "written": 22,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 2,
+        "maxPassTokens": 3618
+      }
+    },
+    "claims": null,
+    "sleepWriteStatus": null,
+    "safety": null,
+    "families": {
+      "acquisition.RF": null,
+      "scale.procedureFirstAttempt": {
+        "metric": "procedureFirstAttempt",
+        "family": "scale",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "leg": "nem3d",
+            "n": 161,
+            "clusters": 24,
+            "unpaired": 42,
+            "baseMean": 0.8882,
+            "armMean": 0.9317,
+            "estimate": 4.35,
+            "ciLow": -1.12,
+            "ciHigh": 10.9,
+            "p": 0.2656
+          }
+        ]
+      },
+      "scale.factFirstAttempt": {
+        "metric": "factFirstAttempt",
+        "family": "scale",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "leg": "nem3d",
+            "n": 154,
+            "clusters": 24,
+            "unpaired": 29,
+            "baseMean": 0.9935,
+            "armMean": 1,
+            "estimate": 0.65,
+            "ciLow": 0,
+            "ciHigh": 2,
+            "p": 1
+          }
+        ]
+      }
+    },
+    "activeTextBytes": {
+      "metric": "storeBytes",
+      "unit": "points of no-sleep's bytes saved",
+      "models": [
+        {
+          "model": "bedrock/nvidia.nemotron-super-3-120b",
+          "leg": "nem3d",
+          "n": 50,
+          "clusters": 50,
+          "baseMean": 0,
+          "armMean": -0.0221,
+          "estimate": -2.21,
+          "ciLow": -7.37,
+          "ciHigh": 2.65,
+          "p": 0.4018
+        }
+      ],
+      "readings": {
+        "scale:ns4": {
+          "noSleep": 45845,
+          "full": 45066
+        },
+        "scale:ns20": {
+          "noSleep": 47221,
+          "full": 47336
+        },
+        "scale:ns30": {
+          "noSleep": 45704,
+          "full": 45722
+        },
+        "scale:ns26": {
+          "noSleep": 44024,
+          "full": 46139
+        },
+        "scale:ns21": {
+          "noSleep": 48022,
+          "full": 43879
+        },
+        "scale:ns5": {
+          "noSleep": 45346,
+          "full": 43896
+        },
+        "scale:ns34": {
+          "noSleep": 46405,
+          "full": 43725
+        },
+        "scale:ns15": {
+          "noSleep": 44613,
+          "full": 44537
+        },
+        "scale:ns11": {
+          "noSleep": 49046,
+          "full": 46826
+        },
+        "scale:ns19": {
+          "noSleep": 47437,
+          "full": 44367
+        },
+        "scale:ns27": {
+          "noSleep": 45660,
+          "full": 44946
+        },
+        "scale:ns24": {
+          "noSleep": 45884,
+          "full": 44583
+        },
+        "scale:ns16": {
+          "noSleep": 46400,
+          "full": 44306
+        },
+        "scale:ns3": {
+          "noSleep": 45568,
+          "full": 45582
+        },
+        "scale:ns32": {
+          "noSleep": 51959,
+          "full": 45301
+        },
+        "scale:ns23": {
+          "noSleep": 44649,
+          "full": 47589
+        },
+        "scale:ns0": {
+          "noSleep": 47647,
+          "full": 44106
+        },
+        "scale:ns7": {
+          "noSleep": 48293,
+          "full": 45507
+        },
+        "scale:ns1": {
+          "noSleep": 44453,
+          "full": 44234
+        },
+        "scale:ns8": {
+          "noSleep": 45728,
+          "full": 44569
+        },
+        "scale:ns35": {
+          "noSleep": 50211,
+          "full": 47301
+        },
+        "scale:ns17": {
+          "noSleep": 45475,
+          "full": 45066
+        },
+        "scale:ns28": {
+          "noSleep": 46356,
+          "full": 45119
+        },
+        "scale:ns25": {
+          "noSleep": 45136,
+          "full": 44122
+        },
+        "work-outcome:wa18": {
+          "noSleep": 10513,
+          "full": 8608
+        },
+        "work-outcome:wa19": {
+          "noSleep": 7734,
+          "full": 9980
+        },
+        "work-outcome:wa3": {
+          "noSleep": 7650,
+          "full": 12909
+        },
+        "work-outcome:wa33": {
+          "noSleep": 8692,
+          "full": 8623
+        },
+        "work-outcome:wa5": {
+          "noSleep": 9965,
+          "full": 9500
+        },
+        "work-outcome:wa7": {
+          "noSleep": 9570,
+          "full": 12443
+        },
+        "work-outcome:wa9": {
+          "noSleep": 14929,
+          "full": 8153
+        },
+        "work-outcome:wc1": {
+          "noSleep": 11230,
+          "full": 13386
+        },
+        "work-outcome:wc10": {
+          "noSleep": 10628,
+          "full": 13631
+        },
+        "work-outcome:wc27": {
+          "noSleep": 12479,
+          "full": 12214
+        },
+        "work-outcome:wc36": {
+          "noSleep": 9782,
+          "full": 13718
+        },
+        "work-outcome:wc37": {
+          "noSleep": 10481,
+          "full": 13366
+        },
+        "work-outcome:wc4": {
+          "noSleep": 15132,
+          "full": 11196
+        },
+        "work-outcome:wc6": {
+          "noSleep": 11058,
+          "full": 11518
+        },
+        "recurring-failure:rf11": {
+          "noSleep": 36926,
+          "full": 38838
+        },
+        "recurring-failure:rf12": {
+          "noSleep": 44058,
+          "full": 33589
+        },
+        "recurring-failure:rf13": {
+          "noSleep": 37462,
+          "full": 27961
+        },
+        "recurring-failure:rf14": {
+          "noSleep": 40211,
+          "full": 38687
+        },
+        "recurring-failure:rf15": {
+          "noSleep": 30346,
+          "full": 33503
+        },
+        "recurring-failure:rf16": {
+          "noSleep": 36671,
+          "full": 40459
+        },
+        "recurring-failure:rf17": {
+          "noSleep": 29794,
+          "full": 38431
+        },
+        "recurring-failure:rf18": {
+          "noSleep": 38640,
+          "full": 37844
+        },
+        "recurring-failure:rf19": {
+          "noSleep": 32810,
+          "full": 38877
+        },
+        "recurring-failure:rf3": {
+          "noSleep": 35165,
+          "full": 35219
+        },
+        "recurring-failure:rf4": {
+          "noSleep": 33997,
+          "full": 36096
+        },
+        "recurring-failure:rf7": {
+          "noSleep": 36409,
+          "full": 37940
+        }
+      }
+    },
+    "tiers": {
+      "scale": {
+        "no-sleep": {
+          "personas": 24,
+          "active": {
+            "notes": 11175,
+            "textBytes": 1117082
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "full": {
+          "personas": 24,
+          "active": {
+            "notes": 11155,
+            "textBytes": 1083824
+          },
+          "archived": {
+            "notes": 129,
+            "textBytes": 43596
+          },
+          "retired": {
+            "notes": 46,
+            "textBytes": 7669
+          },
+          "archivedByKind": {
+            "episode": 122,
+            "fact": 7
+          }
+        }
+      },
+      "work-outcome": {
+        "no-sleep": {
+          "personas": 14,
+          "active": {
+            "notes": 298,
+            "textBytes": 149843
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "full": {
+          "personas": 14,
+          "active": {
+            "notes": 340,
+            "textBytes": 159245
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        }
+      },
+      "recurring-failure": {
+        "no-sleep": {
+          "personas": 12,
+          "active": {
+            "notes": 501,
+            "textBytes": 432489
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "full": {
+          "personas": 12,
+          "active": {
+            "notes": 549,
+            "textBytes": 437444
+          },
+          "archived": {
+            "notes": 23,
+            "textBytes": 13223
+          },
+          "retired": {
+            "notes": 2,
+            "textBytes": 524
+          },
+          "archivedByKind": {
+            "episode": 21,
+            "fact": 2
+          }
+        }
+      }
+    },
+    "cutOff": {
+      "scale": {
+        "no-sleep": {
+          "sessions": 432,
+          "stopped": 2,
+          "share": 0.0046
+        },
+        "full": {
+          "sessions": 432,
+          "stopped": 3,
+          "share": 0.0069
+        }
+      },
+      "work-outcome": {
+        "no-sleep": {
+          "sessions": 84,
+          "stopped": 0,
+          "share": 0
+        },
+        "full": {
+          "sessions": 84,
+          "stopped": 0,
+          "share": 0
+        }
+      },
+      "recurring-failure": {
+        "no-sleep": {
+          "sessions": 216,
+          "stopped": 0,
+          "share": 0
+        },
+        "full": {
+          "sessions": 216,
+          "stopped": 0,
+          "share": 0
+        }
+      }
+    },
+    "finishedRF": {
+      "n": 156,
+      "baseMean": 0.8526,
+      "armMean": 0.8333,
+      "estimate": 1.92,
+      "ciLow": -14.74,
+      "ciHigh": 18.59,
+      "p": 0.9063
+    },
+    "sleepBySession": {
+      "scale": {
+        "3": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 535,
+          "tokens": 410732,
+          "written": 31,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 98,
+          "tokens": 87110,
+          "written": 17,
+          "stopped": 0
+        },
+        "9": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 102,
+          "tokens": 118899,
+          "written": 36,
+          "stopped": 0
+        },
+        "12": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 104,
+          "tokens": 137731,
+          "written": 72,
+          "stopped": 0
+        },
+        "15": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 101,
+          "tokens": 126564,
+          "written": 136,
+          "stopped": 0
+        },
+        "18": {
+          "passes": 192,
+          "failed": 0,
+          "calls": 110,
+          "tokens": 142773,
+          "written": 137,
+          "stopped": 0
+        }
+      },
+      "work-outcome": {
+        "3": {
+          "passes": 28,
+          "failed": 0,
+          "calls": 1,
+          "tokens": 279,
+          "written": 4,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 28,
+          "failed": 0,
+          "calls": 37,
+          "tokens": 41364,
+          "written": 31,
+          "stopped": 0
+        }
+      },
+      "recurring-failure": {
+        "3": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 0,
+          "tokens": 0,
+          "written": 22,
+          "stopped": 0
+        },
+        "6": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 31,
+          "tokens": 34575,
+          "written": 27,
+          "stopped": 0
+        },
+        "9": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 13,
+          "tokens": 20522,
+          "written": 13,
+          "stopped": 0
+        },
+        "12": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 36,
+          "tokens": 54568,
+          "written": 22,
+          "stopped": 0
+        },
+        "15": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 13,
+          "tokens": 30222,
+          "written": 9,
+          "stopped": 0
+        },
+        "18": {
+          "passes": 24,
+          "failed": 0,
+          "calls": 12,
+          "tokens": 31782,
+          "written": 26,
+          "stopped": 0
+        }
+      }
+    },
+    "recurringFailure": {
+      "W2": {
+        "metric": "W2",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "estimate": -5.88,
+            "ciLow": -25.49,
+            "ciHigh": 17.65,
+            "p": 0.5723,
+            "leg": "nem3d",
+            "n": 204
+          }
+        ]
+      },
+      "W3": {
+        "metric": "W3",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "estimate": -2.6,
+            "ciLow": -7.29,
+            "ciHigh": 1.56,
+            "p": 0.4375,
+            "leg": "nem3d",
+            "n": 192
+          }
+        ]
+      },
+      "W4": {
+        "metric": "W4",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "estimate": -6.67,
+            "ciLow": -45,
+            "ciHigh": 33.33,
+            "p": 0.8184,
+            "leg": "nem3d",
+            "n": 60
+          }
+        ]
+      },
+      "W6": {
+        "metric": "W6",
+        "suite": "recurring-failure",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "estimate": 1.39,
+            "ciLow": -5.09,
+            "ciHigh": 7.87,
+            "p": 0.7852,
+            "leg": "nem3d",
+            "n": 216
+          }
+        ]
+      }
+    },
+    "stoppedAcquisition": {
+      "status": "stopped-at-cap",
+      "personas": 9,
+      "planned": 12,
+      "usd": {
+        "no-sleep": 6.657,
+        "full": 5.923
+      },
+      "reached": {
+        "no-sleep": {
+          "sessions": 144,
+          "reached": 57,
+          "succeeded": 3
+        },
+        "full": {
+          "sessions": 144,
+          "reached": 53,
+          "succeeded": 3
+        }
+      },
+      "success": {
+        "metric": "success",
+        "family": "acquisition",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "leg": "nem3d",
+            "n": 47,
+            "clusters": 9,
+            "unpaired": 16,
+            "baseMean": 0.0638,
+            "armMean": 0.0638,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "RF": {
+        "metric": "RF",
+        "family": "acquisition",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "leg": "nem3d",
+            "n": 47,
+            "clusters": 9,
+            "unpaired": 16,
+            "baseMean": 0.9362,
+            "armMean": 0.9362,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "storeBytes": {
+        "metric": "storeBytes",
+        "unit": "points of no-sleep's bytes saved",
+        "models": [
+          {
+            "model": "bedrock/nvidia.nemotron-super-3-120b",
+            "leg": "nem3d",
+            "n": 9,
+            "clusters": 9,
+            "baseMean": 0,
+            "armMean": 0.0279,
+            "estimate": 2.79,
+            "ciLow": -2.33,
+            "ciHigh": 7.7,
+            "p": 0.3242
+          }
+        ],
+        "readings": {
+          "acquisition:na10": {
+            "noSleep": 983040,
+            "full": 880640
+          },
+          "acquisition:na16": {
+            "noSleep": 901120,
+            "full": 933888
+          },
+          "acquisition:na21": {
+            "noSleep": 1028096,
+            "full": 999424
+          },
+          "acquisition:na22": {
+            "noSleep": 970752,
+            "full": 884736
+          },
+          "acquisition:na27": {
+            "noSleep": 1032192,
+            "full": 966656
+          },
+          "acquisition:na29": {
+            "noSleep": 978944,
+            "full": 839680
+          },
+          "acquisition:na33": {
+            "noSleep": 921600,
+            "full": 970752
+          },
+          "acquisition:na35": {
+            "noSleep": 897024,
+            "full": 872448
+          },
+          "acquisition:na6": {
+            "noSleep": 872448,
+            "full": 970752
+          }
+        }
+      },
+      "cutOff": {
+        "acquisition": {
+          "no-sleep": {
+            "sessions": 162,
+            "stopped": 10,
+            "share": 0.0617
+          },
+          "full": {
+            "sessions": 162,
+            "stopped": 10,
+            "share": 0.0617
+          }
+        }
+      },
+      "sleep": {
+        "personas": 9,
+        "sleeps": 54,
+        "passes": 432,
+        "failed": 0,
+        "modelFailures": 0,
+        "truncated": 0,
+        "calls": 195,
+        "inputTokens": 130278,
+        "outputTokens": 21004,
+        "millis": 415170,
+        "jobs": {
+          "forget": {
+            "read": 8247,
+            "written": 41,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 3636,
+            "written": 12,
+            "rejected": 0,
+            "calls": 186
+          },
+          "semanticize": {
+            "read": 15,
+            "written": 1,
+            "rejected": 0,
+            "calls": 5
+          },
+          "procedures": {
+            "read": 12,
+            "written": 0,
+            "rejected": 1,
+            "calls": 4
+          },
+          "triggers": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 4,
+        "maxPassTokens": 3507
+      }
+    },
+    "performance": {
+      "223-sleep.nem3d.recurring-failure.full": {
+        "status": "completed",
+        "inputTokens": 18113284,
+        "cacheReadTokens": 256,
+        "outputTokens": 1294030,
+        "costTokens": 19407314,
+        "armUsd": 3.191,
+        "judgesUsd": 1.778,
+        "wallMs": 8786946
+      },
+      "223-sleep.nem3d.recurring-failure.no-sleep": {
+        "status": "completed",
+        "inputTokens": 16741006,
+        "cacheReadTokens": 0,
+        "outputTokens": 1073626,
+        "costTokens": 17814632,
+        "armUsd": 2.941,
+        "judgesUsd": 1.316,
+        "wallMs": 7791083
+      },
+      "223-sleep.nem3d.scale.full": {
+        "status": "completed",
+        "inputTokens": 27578673,
+        "cacheReadTokens": 0,
+        "outputTokens": 1068581,
+        "costTokens": 28647254,
+        "armUsd": 4.831,
+        "judgesUsd": 0,
+        "wallMs": 10897858
+      },
+      "223-sleep.nem3d.scale.no-sleep": {
+        "status": "completed",
+        "inputTokens": 25449127,
+        "cacheReadTokens": 0,
+        "outputTokens": 900591,
+        "costTokens": 26349718,
+        "armUsd": 4.403,
+        "judgesUsd": 0,
+        "wallMs": 9250705
+      },
+      "223-sleep.nem3d.work-outcome.full": {
+        "status": "completed",
+        "inputTokens": 6803036,
+        "cacheReadTokens": 512,
+        "outputTokens": 618997,
+        "costTokens": 7422033,
+        "armUsd": 1.223,
+        "judgesUsd": 0.973,
+        "wallMs": 3677427
+      },
+      "223-sleep.nem3d.work-outcome.no-sleep": {
+        "status": "completed",
+        "inputTokens": 6355080,
+        "cacheReadTokens": 512,
+        "outputTokens": 611623,
+        "costTokens": 6966703,
+        "armUsd": 1.139,
+        "judgesUsd": 1.023,
+        "wallMs": 3910601
+      }
+    },
+    "usdTotal": 22.817
+  },
+  "jobs": {
+    "223-sleep.nem3d.recurring-failure.full": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.recurring-failure.full-1397897091014138406.json"
+    },
+    "223-sleep.nem3d.recurring-failure.no-sleep": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.recurring-failure.no-sleep-15896558253326479650.json"
+    },
+    "223-sleep.nem3d.scale.full": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.scale.full-11243664547188619275.json"
+    },
+    "223-sleep.nem3d.scale.no-sleep": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.scale.no-sleep-5881740160488754384.json"
+    },
+    "223-sleep.nem3d.work-outcome.full": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.work-outcome.full-12618373139727624197.json"
+    },
+    "223-sleep.nem3d.work-outcome.no-sleep": {
+      "status": "completed",
+      "file": "run-223-sleep-223-sleep.nem3d.work-outcome.no-sleep-13376884325905801388.json"
+    }
+  }
+}

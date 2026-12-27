@@ -213,11 +213,16 @@ export function transformVariantSource(path, source, input = []) {
           ],
           source.includes("const span = item.observedFrom") ? 'const span = "";' : "",
         );
-      replace(
-        "if (date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);",
+      // Plan 260.2 Task 7 gave the renderer a second order (`memory:session:view` by rank): its header is guarded by the
+      // order and each line's date or time comes from `at`. A pinned earlier revision keeps the inline forms.
+      replaceEither(
+        [
+          'if (order === "time" && date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);',
+          "if (date.slice(0, 10) !== previousDate) lines.push(`### ${date.slice(0, 10)}`);",
+        ],
         "if (false) lines.push(`### ${date.slice(0, 10)}`);",
       );
-      replace("${date.slice(11, 16)} (${item.relevance})", "(${item.relevance})");
+      replaceEither(["${at} (${item.relevance})", "${date.slice(11, 16)} (${item.relevance})"], "(${item.relevance})");
       replace('${item.referencedAt ? ` (refers to ${item.referencedAt})` : ""}', "");
     }
   }

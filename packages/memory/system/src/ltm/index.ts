@@ -42,6 +42,7 @@ import {
   type SleepReport,
   sleepLtmOptions,
 } from "../sleep/index.js";
+import { type PackSummary, readPackSummary } from "../sleep/pack.js";
 import {
   type MemoryFabricConfig,
   type ResolvedLifecycleConfig,
@@ -535,6 +536,15 @@ export async function setupLongTermMemory(
     return [...found.values()];
   };
 
+  /** True when a scope's records say one of the notes was forgotten, held, corrected or had its consent withdrawn. */
+  const withheldInAnyScope = async (ids: readonly string[]): Promise<boolean> => {
+    for (const binding of memories) {
+      const listed = (await binding.memory.listInvalidated?.()) ?? [];
+      if (listed.some((entry) => ids.includes(entry.id))) return true;
+    }
+    return false;
+  };
+
   // The exchange archive (plan 188.9 Task 7): verbatim turns in the scope resolved at setup. Off by
   // default; the write runs in the background and makes no model or embedding call.
   const exchangeState = prism.state.session<JsonObject>(EXCHANGE_STATE_KEY, { archived: 0 });
@@ -557,6 +567,8 @@ export async function setupLongTermMemory(
     ? createExchangeArchive({
         remember: fabric.remember,
         exists: async (id) => (await readNotesAcrossScopes([id])).length > 0,
+        // A read finds no forgotten, held or withdrawn note, and its text must not come back from the transcript.
+        withheld: withheldInAnyScope,
         maxTextChars: memory.limits.maxEntryTextChars,
         scope: config.exchanges.scope,
         redactQuotes: (text) => forgottenQuotesOf(fabric)?.redact(text) ?? text,
@@ -1084,6 +1096,13 @@ export async function setupLongTermMemory(
       () => stepsDropped,
       rules,
       () => skillGraduation,
+      sleep === undefined || vectorStore === undefined
+        ? undefined
+        : () =>
+            readPackSummary(
+              vectorStore,
+              memories.map((binding) => binding.memory.scope),
+            ),
     ),
   );
   if (team !== undefined) {
@@ -1515,6 +1534,7 @@ function createMemoryStatusCommand(
   stepsDropped?: () => number,
   rules?: FabricRules,
   skills?: () => SkillGraduation | undefined,
+  packs?: () => Promise<PackSummary | undefined>,
 ): PackageCommand {
   const args: JsonSchema = { type: "object", additionalProperties: false, properties: {} };
   return {
@@ -1528,6 +1548,8 @@ function createMemoryStatusCommand(
       const delivery = context.session && deliveryState ? readFabricDeliveryState(deliveryState.get(context.session)) : undefined;
       // Plan 221 Task 5: procedures ready to propose as skills, which an unattended sleep only lists.
       const eligible = (await skills?.()?.eligible())?.map((item) => item.id) ?? [];
+      // Plan 223.1 Task 5: what the last sleep that packed notes did, in this process or another.
+      const pack = await packs?.();
       const teamText =
         teamCounts === undefined
           ? ""
@@ -1541,7 +1563,17 @@ function createMemoryStatusCommand(
         ...(teamCounts === undefined ? {} : { team: { ...teamCounts } }),
         ...(delivery === undefined ? {} : { delivery: delivery.mode, reason: delivery.reason }),
         ...(eligible.length === 0 ? {} : { skillsEligible: eligible }),
-        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${counts.contradicted ? `, ${counts.contradicted} in a recorded contradiction` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}${eligible.length === 0 ? "" : ` Ready to propose as skills (memory:skills:propose): ${eligible.join(", ")}.`}`,
+        ...(pack === undefined
+          ? {}
+          : {
+              packed: {
+                notes: pack.packed,
+                bytesBefore: pack.bytesBefore,
+                bytesAfter: pack.bytesAfter,
+                at: new Date(pack.at).toISOString(),
+              },
+            }),
+        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${counts.contradicted ? `, ${counts.contradicted} in a recorded contradiction` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}${eligible.length === 0 ? "" : ` Ready to propose as skills (memory:skills:propose): ${eligible.join(", ")}.`}${pack === undefined ? "" : ` Last packed by Sleep: ${pack.packed} note(s), ${pack.bytesBefore} to ${pack.bytesAfter} bytes.`}`,
       };
     },
   };

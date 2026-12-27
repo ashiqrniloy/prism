@@ -30,6 +30,7 @@ import {
 } from "./audit/claim-review.mjs";
 import { stableHash } from "./journal.mjs";
 import { judgeFamily, resolveJudgePanel } from "./judge.mjs";
+import { isQuotaText } from "./quota.mjs";
 import { THREE_TIER_CRITERIA, threeTierCriteriaHash, verifyThreeTierCriteria } from "./robustness.mjs";
 
 export const CLAIM_BUNDLE_KIND = "ontology-claims-v1";
@@ -277,7 +278,8 @@ export function createClaimJudge({ id, model, generate, reverse = false, neededL
 
 /**
  * Why one judge gave no verdict, as a code (plan 222 Task 2.1): never the reply or the message text, which may quote the
- * claim. `verdict_json`, `verdict_label` and `verdict_needed` are the parser's three refusals.
+ * claim. `verdict_json`, `verdict_label` and `verdict_needed` are the parser's three refusals: the route answered.
+ * `judge_budget` is the harness's own bound on wire attempts, tokens or time: no request left (plan 223 Task 1).
  */
 export function judgeFailureCode(error) {
   const message = String(error?.message ?? "");
@@ -285,6 +287,10 @@ export function judgeFailureCode(error) {
   if (message.includes("invalid claim-support verdict JSON")) return "verdict_json";
   if (message.includes("invalid claim-support label")) return "verdict_label";
   if (message.includes("invalid needed-note list")) return "verdict_needed";
+  if (/\b(ZeroScoreCeiling|MemoryBenchTokenCeiling)\b/.test(detail)) return "judge_budget";
+  if (isQuotaText(detail)) return "quota";
+  const status = /^MemoryBenchJudgeError:([45]\d\d)$/.exec(message)?.[1];
+  if (status && status !== "429") return `http_${status}`;
   const code = /^MemoryBenchJudgeError:([a-z_]+)$/.exec(message)?.[1];
   if (code && code !== "failed") return code;
   if (/ZeroScoreRateLimited|rate[-_ ]?limit|too many requests|\b429\b/i.test(detail)) return "rate_limit";

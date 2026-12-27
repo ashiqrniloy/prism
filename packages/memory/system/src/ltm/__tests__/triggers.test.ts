@@ -106,7 +106,7 @@ async function seed(
 ) {
   const note = await h.fabric.remember(
     { kind: "trigger", content: options.content ?? "Force-push rewrote shared history; confirm first.", trigger },
-    { status: "candidate" },
+    { status: "candidate", ...(trigger.origin === "sleep" ? { generatedBy: "sleep" as const } : {}) },
   );
   if (options.verified !== false) assert.equal(await h.lifecycle.verify(note.id), true);
   h.triggers.invalidate();
@@ -410,6 +410,90 @@ describe("conditioned responses (plan 220 Task 4)", () => {
     assert.ok(block);
     expect(block.itemIds).toHaveLength(2);
     expect(block.itemIds[0]).toBe(ids[2]);
+  });
+
+  it("proven_reminder_shows_from_session_start", async () => {
+    const h = harness({ startPairings: 2 });
+    const remind: MemoryTriggerInput = {
+      cue: { on: "tool.call", match: { tool: "bash", args: "bun test" } },
+      response: "remind",
+      origin: "sleep",
+    };
+    const id = await seed(h, remind, { verified: false, content: "`bun test` fails here; run `make check`." });
+    const outcome = (paired: boolean) => h.lifecycle.recordTriggerOutcome(id, paired, { extinctAfter: 5 });
+    const start = async (session: string) => h.triggers.render(session, { turnKey: `${session}-u0`, text: "add a field" });
+    // Unproven, and proven once: nothing before the call.
+    expect(await start("s0")).toBeUndefined();
+    await outcome(true);
+    expect(await start("s1")).toBeUndefined();
+    // Two failures after the cue and no miss: the line is there on the first turn, with its record, and it is no fire.
+    await outcome(true);
+    const first = await start("s2");
+    expect(first).toMatchObject({ itemIds: [id], fired: 0, raised: 0, caution: 0, atStart: 1 });
+    expect(first!.lines).toEqual([
+      expect.stringContaining("before you act"),
+      `- [${id}] reminder (before bash matching bun test; the failure followed 2 of 2 times): \`bun test\` fails here; run \`make check\`.`,
+    ]);
+    // Showing it opens no watch: a session that takes the advice counts neither a pairing nor a miss.
+    await h.triggers.onToolCompleted("s2", finished("c0"));
+    h.triggers.runEnded("s2");
+    expect(h.triggers.takeOutcomes("s2")).toEqual([]);
+    // It stays on later turns, and on the turn the call is made anyway the fired line replaces it.
+    expect((await h.triggers.render("s2", { turnKey: "u1", text: "next" }))?.atStart).toBe(1);
+    await h.triggers.onToolCall("s2", { callId: "c1", tool: "bash", args: { command: "bun test" } });
+    const fired = await h.triggers.render("s2", { turnKey: "u1", text: "next" });
+    expect(fired).toMatchObject({ itemIds: [id], fired: 1, atStart: 0 });
+    // The advice stopped being right: a miss after the last pairing takes it out of new sessions, a pairing returns it.
+    await outcome(false);
+    expect(await start("s3")).toBeUndefined();
+    await outcome(true);
+    expect((await start("s4"))?.lines[1]).toContain("the failure followed 3 of 4 times");
+    // Retired after the session began: gone from the session's next turn too.
+    await h.lifecycle.retireNote(id, new Date(Date.now() - 1000).toISOString());
+    expect(await h.triggers.render("s4", { turnKey: "u1", text: "next" })).toBeUndefined();
+  });
+
+  it("start_reminders_respect_config_and_never_replace_an_ask", async () => {
+    const prove = async (h: ReturnType<typeof harness>, id: string, times: number) => {
+      for (let index = 0; index < times; index += 1) await h.lifecycle.recordTriggerOutcome(id, true, { extinctAfter: 5 });
+    };
+    const start = (h: ReturnType<typeof harness>) => h.triggers.render("s1", { turnKey: "u0", text: "add a field" });
+    const on = (args: string): MemoryTriggerInput => ({
+      cue: { on: "tool.call", match: { tool: "bash", args } },
+      response: "remind",
+      origin: "sleep",
+    });
+    // Off by default, off when set so, and a higher bar.
+    expect(resolveFabricTriggersOptions(true)).toMatchObject({ startPairings: false });
+    expect(resolveFabricTriggersOptions({ startPairings: 2 })).toMatchObject({ startPairings: 2 });
+    for (const [startPairings, pairings] of [
+      [undefined, 9],
+      [false, 9],
+      [4, 3],
+    ] as const) {
+      const h = harness(startPairings === undefined ? {} : { startPairings });
+      await prove(h, await seed(h, on("bun test")), pairings);
+      expect(await start(h)).toBeUndefined();
+    }
+    // A verified approval trigger already stops the call; a cue that is not a call has nothing to come before.
+    const asks = harness({ startPairings: 2 });
+    await prove(asks, await seed(asks), 3);
+    await prove(asks, await seed(asks, { cue: { on: "user-turn", match: { phrase: "release" } }, response: "remind", origin: "user" }), 3);
+    expect(await start(asks)).toBeUndefined();
+    // As a candidate the same approval trigger only reminds, so its line may come first, as a reminder.
+    const candidate = harness({ startPairings: 2 });
+    await prove(candidate, await seed(candidate, FORCE_PUSH, { verified: false }), 2);
+    expect((await start(candidate))?.lines[1]).toContain("] reminder (");
+    // At most `maxPerTurn` lines, strongest first; they leave the turn's fires untouched.
+    const many = harness({ maxPerTurn: 1, startPairings: 2 });
+    const weak = await seed(many, on("bun test"), { content: "weak" });
+    const strong = await seed(many, on("npm test"), { content: "strong" });
+    await prove(many, weak, 2);
+    await prove(many, strong, 3);
+    expect(await start(many)).toMatchObject({ itemIds: [strong], atStart: 1 });
+    await many.triggers.onToolCall("s1", { callId: "c1", tool: "bash", args: { command: "bun test" } });
+    expect(await start(many)).toMatchObject({ itemIds: [weak, strong], fired: 1, atStart: 1 });
+    expect(() => resolveFabricTriggersOptions({ startPairings: 0 })).toThrow(/startPairings/);
   });
 
   it("misses_extinguish_and_pairing_revives", async () => {

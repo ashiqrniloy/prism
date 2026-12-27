@@ -1,0 +1,239 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "A-dev",
+  "plan": "223",
+  "task": "1",
+  "memoryModelCriteriaHash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
+  "designSha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a",
+  "budget": {
+    "cashCapUsd": 45,
+    "covers": "every process of gate A-dev: smoke, probes, judges, retries and a later bisection"
+  },
+  "ownerDecisions": {
+    "2026-12-26": [
+      "The design (design.md) is approved with all eight recommendations of its section 7, and one added rule",
+      "Added rule: a LoCoMo or AMA-Bench estimate more than 10 points worse blocks a pass and reads \"not decided\"; harm is read before pass",
+      "1. The pooled score at 2 points plus \"no row worse\" decides; per-row verdicts are published only; recorded in the plan and here, not in the criteria file",
+      "2. \"Full\" is preset agent + STM + Rehearsal + Sleep, not gate M-5's +all",
+      "3. Haiku 5.5 for answer, worker and simulator; Task 0.5's judges after a one-call check; cap $45, including the bisection ladder; one model is enough here",
+      "4. BEAM-100K and MemoryAgentBench-CR are one-history probes; M-1, M-4, M-4.1 and K-1 are quoted, not re-run",
+      "5. RT-assoc: association in retrieval stays on",
+      "6. The wiki stays out of the paid arm; it is opt-in, in the offline suites and in the frozen hash",
+      "7. wip/0.17.0 is frozen after merging release/0.17.0",
+      "8. The first paid check of plan 210's removals is dropped, and start reminders stay off"
+    ],
+    "2026-12-26, model change": [
+      "Use nemotron 3 super and gpt-oss-120b whichever works",
+      "glm 4.7 flash if it is cheaper that the ones mentioned"
+    ],
+    "2026-12-27": [
+      "stop the GLM run and start the nemotron one"
+    ]
+  },
+  "assistantChoices": [
+    "The owner approved the design, the models and the cap, not a hash. dev-check.mjs --bind fills manifestHash below from the committed tree",
+    "The smoke runs first, inside the same cap; each smoke job and probe also has a cap of its own",
+    "The probes: BEAM-100K conversation 9 (5 questions) and MemoryAgentBench-CR history 5 (4 questions), full-r only",
+    "The judges' one-call check is read from the smoke: each judge must have given a non-empty reply before the gate phase starts",
+    "Model change, 2026-12-26: the owner's two messages are quoted as sent. GLM 4.7 Flash is cheaper on both prices, so it is the first leg; Nemotron, then gpt-oss, run only if the leg before fails the go rule (amendment-1.md section 2)",
+    "A leg's smoke runs on that choice alone. No gate phase starts until the owner approves amendment 1: set amendment.status to approved, with approvedBy owner and approvedAt. --bind approves nothing"
+  ],
+  "amendment": {
+    "path": "docs/_evidence/memory-bench/223/final/amendment-1.md",
+    "status": "proposed",
+    "proposedAt": "2026-12-26",
+    "sha256": "58dc526f6ce666077eb2848347b1a58e768d494643945aa4b0945d465b7d4a3d"
+  },
+  "legs": {
+    "haiku": {
+      "status": "stopped",
+      "stoppedAt": "2026-12-26",
+      "reason": "Anthropic credit ran out and could not be renewed; $7.31 of the $45 cap spent. Its records stay and enter no other leg's report",
+      "models": {
+        "answer": "anthropic/claude-haiku-5-5",
+        "worker": "anthropic/claude-haiku-5-5",
+        "simulator": "anthropic/claude-haiku-5-5",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's approval of design.md, 2026-12-26",
+          "manifestHash": "e6595745897098e5d613de100b200de0e620add5329ed44ed275dad56effbef6",
+          "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
+          "jobs": 12,
+          "boundAt": "2026-12-26T17:03:59.145Z",
+          "superseded": [
+            {
+              "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+              "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+              "replacedAt": "2026-12-26T16:39:52.626Z"
+            },
+            {
+              "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
+              "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+              "replacedAt": "2026-12-26T17:03:59.145Z"
+            }
+          ]
+        },
+        "gate": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's approval of design.md, 2026-12-26",
+          "manifestHash": "0ada2c0c4c7c70e7d7375cbb9ae9af34df40465f5a7b5e9678b9ce9178a661b9",
+          "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
+          "jobs": 14,
+          "boundAt": "2026-12-26T17:03:59.145Z",
+          "superseded": [
+            {
+              "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48",
+              "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+              "replacedAt": "2026-12-26T16:39:52.626Z"
+            },
+            {
+              "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56",
+              "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+              "replacedAt": "2026-12-26T17:03:59.145Z"
+            }
+          ]
+        }
+      }
+    },
+    "glm-flash": {
+      "status": "stopped",
+      "stoppedBy": "owner",
+      "stoppedAt": "2026-12-27",
+      "reason": "Owner: \"stop the GLM run and start the nemotron one\". 8 of 10 smoke jobs had ended; both AMA-Bench jobs had failed on the run limit, which already failed the go rule. LoCoMo full-r and the lifecycle seed were cut",
+      "models": {
+        "answer": "bedrock/zai.glm-4.7-flash",
+        "worker": "bedrock/zai.glm-4.7-flash",
+        "simulator": "bedrock/zai.glm-4.7-flash",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": "d2726fc72c171af7a475d6f38fc1a6f33d20d6c89af1d5a0931bc127190f9e61",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 10,
+          "boundAt": "2026-12-26T19:28:50.130Z"
+        },
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": "86a1a4b48f06fb0486f030be9479673d59bff78c3382cdce8d87fa5212467dba",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 14,
+          "boundAt": "2026-12-26T19:28:50.130Z"
+        }
+      }
+    },
+    "nemotron": {
+      "status": "open",
+      "models": {
+        "answer": "bedrock/nvidia.nemotron-super-3-120b",
+        "worker": "bedrock/nvidia.nemotron-super-3-120b",
+        "simulator": "bedrock/nvidia.nemotron-super-3-120b",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": "31ebd033380cc3c211981a363d15e92bf2fc7e2a88f6d5f7d3f3b7c92c4ba978",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
+          "jobs": 10,
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "c7f7e49a34c0e9744acf23c9e1d3ea695f496986b9ef4896f40549686b797b6f",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
+        },
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": "836da3a2503b64cbb7f9edc768800756b00f970ecbfb541948de0966d14f2acc",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
+          "jobs": 14,
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "4b07c76c0dcff227c585ac5a9433d54649d9f08e27bcdcf7c3f5d4583add8180",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
+        }
+      }
+    },
+    "gpt-oss": {
+      "status": "open",
+      "models": {
+        "answer": "bedrock/openai.gpt-oss-120b-1:0",
+        "worker": "bedrock/openai.gpt-oss-120b-1:0",
+        "simulator": "bedrock/openai.gpt-oss-120b-1:0",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": "f02a0ea894d6d261e7b1e19d8dbc7e0fa9986101dacac1b0b63c90d463fd5375",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
+          "jobs": 10,
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "190a8bf3d375bc657fa4661fbb4b28b02d21864a105f821b28829e5c0dbb39e1",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
+        },
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": "964154a7899a4b20f126bb84abfbb4a63587b2d80796d0e0b6b7093b0f79fdec",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
+          "jobs": 14,
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "c97cc831c587d8286094c943aa43fa2446f6fe0328bfed26a7dab63a6d9b20d9",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "legOrder": [
+    "glm-flash",
+    "nemotron",
+    "gpt-oss"
+  ]
+}

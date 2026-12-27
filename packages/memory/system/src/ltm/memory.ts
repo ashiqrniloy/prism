@@ -27,6 +27,7 @@ import type {
   RememberInput,
   RememberOptions,
   RememberResult,
+  VectorWriteOptions,
 } from "@arnilo/prism-memory-system/core";
 import {
   analyzeLexical,
@@ -68,6 +69,7 @@ import { createLongTermMemory } from "./create.js";
 import { noteMemoryRetraction, noteMemoryWrite } from "./directory.js";
 import { registerMemoryFabricContext } from "./provider.js";
 import { parseMemoryNoteMetadata } from "./types.js";
+import { readableRecords } from "./unreadable.js";
 
 export function createMemory(options: CreateMemoryOptions): Memory {
   const scope = requireScope(options);
@@ -120,7 +122,7 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     if (vectorStore.lineage !== "invalidation" || !vectorStore.invalidate) {
       return roots;
     }
-    const records = vectorStore.getByThread ? await vectorStore.getByThread(threadScope) : [];
+    const records = vectorStore.getByThread ? await vectorStore.getByThread(threadScope, { text: false }) : [];
     const ids = collectInvalidationIds(records, roots);
     const at = new Date().toISOString();
     const hold = markOptions.hold === true || reason === "legal_hold";
@@ -339,12 +341,18 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     };
   }
 
-  async function findEntry(threadScope: Required<MemoryScope>, id: string): Promise<MemoryVectorRecord | undefined> {
+  /** The stored records of `ids`. Read by id where the store can, so another note's damaged text cannot fail it. */
+  async function readEntries(threadScope: Required<MemoryScope>, ids: readonly string[]): Promise<readonly MemoryVectorRecord[]> {
+    if (vectorStore.getByIds) return vectorStore.getByIds(threadScope, ids);
     if (!vectorStore.getByThread) {
       throw new MemoryScopeError("operation requires a getByThread-capable vector store");
     }
-    const records = await vectorStore.getByThread(threadScope);
-    return records.find((record) => record.id === id);
+    const selected = new Set(ids);
+    return (await vectorStore.getByThread(threadScope)).filter((record) => selected.has(record.id));
+  }
+
+  async function findEntry(threadScope: Required<MemoryScope>, id: string): Promise<MemoryVectorRecord | undefined> {
+    return (await readEntries(threadScope, [id]))[0];
   }
 
   async function get(ids: readonly string[], getOptions: { readonly signal?: AbortSignal } = {}): Promise<readonly MemoryVectorRecord[]> {
@@ -388,12 +396,11 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     assertNotAborted(touchOptions.signal);
     const selected = new Set(ids.map((id) => requireNonEmptyString(id, "entryId")));
     if (selected.size === 0) return;
-    if (!vectorStore.getByThread) throw new MemoryScopeError("operation requires a getByThread-capable vector store");
-    const records = await vectorStore.getByThread(threadScope);
+    const records = await readEntries(threadScope, [...selected]);
     const invalidations = await loadInvalidations(threadScope, touchOptions.signal);
     const lastAccessedAt = new Date().toISOString();
     const updates = records
-      .filter((record) => selected.has(record.id) && record.consent?.visible !== false && !recordBlocked(record, invalidations))
+      .filter((record) => record.consent?.visible !== false && !recordBlocked(record, invalidations))
       .map((record) => ({ ...record, lastAccessedAt }));
     if (updates.length > 0) await vectorStore.upsert(updates, { signal: touchOptions.signal });
   }
@@ -401,7 +408,7 @@ export function createMemory(options: CreateMemoryOptions): Memory {
   async function patchMetadata(
     entryId: string,
     mutate: (metadata: JsonObject) => JsonObject,
-    patchOptions: { readonly signal?: AbortSignal } = {},
+    patchOptions: VectorWriteOptions = {},
   ): Promise<boolean> {
     const threadScope = threadScopeOrThrow();
     assertNotAborted(patchOptions.signal);
@@ -422,7 +429,10 @@ export function createMemory(options: CreateMemoryOptions): Memory {
         note.validTo !== previous?.validTo ||
         (note.flags?.length ?? 0) > 0);
     try {
-      await vectorStore.upsert([{ ...existing, metadata }], { signal: patchOptions.signal });
+      await vectorStore.upsert([{ ...existing, metadata }], {
+        signal: patchOptions.signal,
+        ...(patchOptions.erase === undefined ? {} : { erase: patchOptions.erase }),
+      });
     } finally {
       if (retracts) noteMemoryRetraction(memory);
     }
@@ -471,14 +481,16 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     return redactJson(existing, redactor);
   }
 
-  async function correct(entryId: string, text: string, correctOptions: { signal?: AbortSignal } = {}): Promise<MemoryVectorRecord> {
+  async function correct(entryId: string, text: string, correctOptions: VectorWriteOptions = {}): Promise<MemoryVectorRecord> {
     const threadScope = threadScopeOrThrow();
     assertNotAborted(correctOptions.signal);
     const id = requireNonEmptyString(entryId, "entryId");
     if (typeof text !== "string") throw new MemoryValidationError("text must be a string");
     const nextText = text;
     assertTextLimit(nextText, limits.maxEntryTextChars, "entry.text");
-    const existing = await findEntry(threadScope, id);
+    // The old text is not needed, so a note whose text is damaged can be written again.
+    if (!vectorStore.getByThread) throw new MemoryScopeError("operation requires a getByThread-capable vector store");
+    const existing = (await vectorStore.getByThread(threadScope, { text: false })).find((record) => record.id === id);
     if (!existing) throw new MemoryValidationError(`memory entry ${id} not found`);
     const redactedText = redactJson(nextText, redactor);
     const embedding = embeddingActive()
@@ -495,7 +507,7 @@ export function createMemory(options: CreateMemoryOptions): Memory {
       throw new MemoryLimitError(`memory entry ${id} exceeds payload byte limit`);
     }
     try {
-      await vectorStore.upsert([updated], { signal: correctOptions.signal });
+      await vectorStore.upsert([updated], { signal: correctOptions.signal, erase: correctOptions.erase ?? "now" });
     } finally {
       noteMemoryRetraction(memory);
     }
@@ -523,8 +535,10 @@ export function createMemory(options: CreateMemoryOptions): Memory {
   ): Promise<void> {
     if (removed.length === 0 || vectorStore.getByThread === undefined) return;
     const gone = new Set(removed);
-    const records = await vectorStore.getByThread(threadScope);
-    const updates: MemoryVectorRecord[] = [];
+    // The links are read without the texts. Of the notes to write again, one that cannot be read keeps its links: no read
+    // shows them.
+    const records = await vectorStore.getByThread(threadScope, { text: false });
+    const updates = new Map<string, JsonObject>();
     for (const record of records) {
       const metadata = record.metadata;
       const fabric = metadata?.fabric;
@@ -538,10 +552,14 @@ export function createMemory(options: CreateMemoryOptions): Memory {
       if (kept.length === links.length) continue;
       const { links: _old, ...rest } = fabric as JsonObject;
       const nextFabric: JsonObject = kept.length === 0 ? rest : { ...rest, links: kept };
-      updates.push({ ...record, metadata: { ...(metadata as JsonObject), fabric: nextFabric } });
+      updates.set(record.id, { ...(metadata as JsonObject), fabric: nextFabric });
     }
-    if (updates.length === 0) return;
-    await vectorStore.upsert(updates, { signal });
+    const readable = await readableRecords([...updates.keys()], (ids) => readEntries(threadScope, ids));
+    if (readable.length === 0) return;
+    await vectorStore.upsert(
+      readable.map((record) => ({ ...record, metadata: updates.get(record.id)! })),
+      { signal },
+    );
     noteMemoryWrite(memory);
   }
 
@@ -557,7 +575,7 @@ export function createMemory(options: CreateMemoryOptions): Memory {
       if (!vectorStore.getByThread) {
         return vectorStore.delete({ ...threadScope }, { signal: forgetOptions.signal });
       }
-      roots = (await vectorStore.getByThread(threadScope)).map((record) => record.id);
+      roots = (await vectorStore.getByThread(threadScope, { text: false })).map((record) => record.id);
     }
     if (roots.length === 0) return 0;
     const marked = await markInvalidated(threadScope, roots, hold ? "legal_hold" : "forgotten", {
@@ -569,11 +587,19 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     const held = new Set(listed.filter((entry) => entry.hold === true || entry.reason === "legal_hold").map((entry) => entry.id));
     const purge = marked.filter((id) => !held.has(id));
     let deleted = 0;
-    for (let offset = 0; offset < purge.length; offset += HARD_INVALIDATION_BATCH) {
-      deleted += await vectorStore.delete(
-        { ...threadScope, ids: purge.slice(offset, offset + HARD_INVALIDATION_BATCH) },
-        { signal: forgetOptions.signal },
-      );
+    // The store erases the texts from its files once, with the last batch.
+    let unerased: string[] | undefined;
+    try {
+      for (let offset = 0; offset < purge.length; offset += HARD_INVALIDATION_BATCH) {
+        const ids = purge.slice(offset, offset + HARD_INVALIDATION_BATCH);
+        const last = offset + HARD_INVALIDATION_BATCH >= purge.length;
+        deleted += await vectorStore.delete({ ...threadScope, ids }, { signal: forgetOptions.signal, erase: last ? "now" : "later" });
+        unerased = last ? undefined : ids;
+      }
+    } catch (error) {
+      // Stopped between two batches: what is deleted so far is still erased. Deleting the same ids again removes nothing.
+      if (unerased !== undefined) await vectorStore.delete({ ...threadScope, ids: unerased }).catch(() => undefined);
+      throw error;
     }
     await removeDanglingNoteLinks(threadScope, purge, forgetOptions.signal);
     return deleted;
@@ -634,7 +660,13 @@ export function createMemory(options: CreateMemoryOptions): Memory {
     const expired = new Set<string>();
     let scanned = 0;
     if (policy.maxAgeDays !== undefined) {
-      const page = await listByThread({ ...threadScope, limit: batchSize, order: "createdAt", signal: retentionOptions.signal });
+      const page = await listByThread({
+        ...threadScope,
+        limit: batchSize,
+        order: "createdAt",
+        text: false,
+        signal: retentionOptions.signal,
+      });
       scanned += page.records.length;
       const cutoff = Date.now() - policy.maxAgeDays * 86_400_000;
       for (const record of page.records) {
@@ -649,6 +681,7 @@ export function createMemory(options: CreateMemoryOptions): Memory {
           ...threadScope,
           limit: Math.min(batchSize - expired.size, overflow),
           order: "sequence",
+          text: false,
           signal: retentionOptions.signal,
         });
         scanned += page.records.length;

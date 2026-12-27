@@ -237,7 +237,7 @@ describe("host-run recall (plan 260.2 Task 6)", () => {
       })();
       const role = await createAgent({
         model: MODEL,
-        packages: [providerPackage("main-provider", [scriptedProvider({ stmRequests: [], mainRequests: [] })]), bigTools],
+        packages: [providerPackage("main-provider", [scriptedProvider({ stmRequests: [], stmFollowUps: [], mainRequests: [] })]), bigTools],
         slots: { store: h.store },
       });
       try {

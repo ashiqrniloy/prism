@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 /** Task 4.8: offline evidence reconciliation; never opens a provider or reads held-out text. */
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
-import { fileFingerprint, HARNESS_PATHS, PREFIX_PRODUCT_PATHS, sourceFingerprint } from "../acceptance.mjs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileFingerprint, HARNESS_PATHS, MEMORY_PRODUCT_PATHS, PREFIX_PRODUCT_PATHS, sourceFingerprint } from "../acceptance.mjs";
 import {
   BASELINE_BILLING,
   BASELINE_JOURNAL,
@@ -18,9 +18,18 @@ import {
   validateBaselineCheckpoint,
 } from "../baseline.mjs";
 import { attemptCharge, journalSpend, loadJournal, manifestFingerprint, stableHash } from "../journal.mjs";
+import {
+  PRODUCT_PATHS as FINGERPRINT_PATHS,
+  FROZEN_PRODUCT_PATHS,
+  frozenProductFingerprint,
+  frozenProductParts,
+  isProductTestPath,
+  productFingerprint,
+} from "../product-fingerprint.mjs";
 import rates from "../rates.json" with { type: "json" };
-import { assertThreeTierCriteriaPin } from "../robustness.mjs";
+import { assertThreeTierCriteriaPin, MEMORY_MODEL_CRITERIA, verifyMemoryModelCriteria } from "../robustness.mjs";
 import { cacheAdjustedCost, resolveRate } from "../usage.mjs";
+import freezeTable from "./freeze-sources.json" with { type: "json" };
 
 export const EVIDENCE = "docs/_evidence/memory-bench/202";
 const FILES = {
@@ -415,18 +424,23 @@ export function cacheStabilityBlockers({ record, equivalence, equivalenceSha256,
   return blockers;
 }
 
-/** Refuse a screen or acceptance manifest whose product lacks a passing cache-stability record. */
-export async function assertCacheStabilityPin(manifest, { root = "." } = {}) {
+/** The cache-stability blockers of the tree at `root`, read from its checked-in record and attestation. */
+async function cachePinBlockers(root, manifest) {
   const read = async (file) => (existsSync(join(root, file)) ? await readFile(join(root, file), "utf8") : undefined);
   const record = await read(`${CACHE_STABILITY}/record.json`);
   const equivalence = await read(`${CACHE_STABILITY}/equivalence.json`);
-  const blockers = cacheStabilityBlockers({
+  return cacheStabilityBlockers({
     record: record && JSON.parse(record),
     equivalence: equivalence && JSON.parse(equivalence),
     equivalenceSha256: equivalence && createHash("sha256").update(equivalence).digest("hex"),
     productHash: await sourceFingerprint(PREFIX_PRODUCT_PATHS, root),
     manifest,
   });
+}
+
+/** Refuse a screen or acceptance manifest whose product lacks a passing cache-stability record. */
+export async function assertCacheStabilityPin(manifest, { root = "." } = {}) {
+  const blockers = await cachePinBlockers(root, manifest);
   if (blockers.length) throw new Error(`CacheStabilityPin: ${blockers.join(", ")}; run readiness.mjs --cache-stability`);
 }
 
@@ -660,9 +674,9 @@ export function parseJunit(xml) {
   return { pass: passed.length, fail: failed, skip: skipped, passed };
 }
 
-function runPrefixSuite(root) {
+function runPrefixSuite(root, files = CACHE_STABILITY_SUITE) {
   const report = join(mkdtempSync(join(tmpdir(), "prism-cache-stability-")), "suite.xml");
-  const result = spawnSync(process.execPath, ["test", ...CACHE_STABILITY_SUITE, "--reporter=junit", `--reporter-outfile=${report}`], {
+  const result = spawnSync(process.execPath, ["test", ...files, "--reporter=junit", `--reporter-outfile=${report}`], {
     cwd: root,
     encoding: "utf8",
     timeout: 600_000,
@@ -671,6 +685,346 @@ function runPrefixSuite(root) {
   const parsed = existsSync(report) ? parseJunit(readFileSync(report, "utf8")) : { pass: 0, fail: 0, skip: 0, passed: [] };
   // A non-zero exit with no parsed failure (crash, timeout) still fails the record.
   return { ...parsed, fail: result.status === 0 ? parsed.fail : Math.max(1, parsed.fail) };
+}
+
+/** Plan 223 Task 1: the freeze also runs the session tiers' prefix suite, which the 202 pin's record does not cover. */
+export const FREEZE_PREFIX_SUITE = [...CACHE_STABILITY_SUITE, "packages/memory/system/src/session/__tests__/prefix-stability.test.ts"];
+/** The tests a freeze's suite run must name among the passing ones. */
+export const FREEZE_PREFIX_TESTS = [
+  ...CACHE_STABILITY_TESTS,
+  "memory_block_changes_only_at_a_compaction",
+  "pinned_memory_block_changes_only_at_a_compaction",
+  "prefix_breaks_once_per_compaction",
+  "declined_all_tail_compaction_emits_no_error_event_and_keeps_prefix",
+];
+const GATE_VERDICTS = "docs/_evidence/memory-bench/memory-model";
+const FREEZE_KIND = "223-freeze-record";
+export const FREEZE_RECORD = "docs/_evidence/memory-bench/223/freeze/record.json";
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const pick = (value, path) => path.split(".").reduce((at, key) => at?.[key], value);
+
+/** Gate rows as `id -> status`: a `verdicts.json` lists `{ row, status }`, gate K-1's report maps ids to `{ pass }`. */
+function gateRows(rows) {
+  if (Array.isArray(rows)) return Object.fromEntries(rows.map((row) => [row.row, row.status]));
+  return Object.fromEntries(
+    Object.entries(rows ?? {}).map(([id, row]) => [id, row.pass === true ? "pass" : row.pass === false ? "miss" : "missing"]),
+  );
+}
+
+/** The plans whose work the frozen product holds: 202, 209 and 210, and every 216-223 plan file in the tree. */
+export function freezePlans(root = ".") {
+  const dir = join(root, "plans");
+  const ids = existsSync(dir)
+    ? readdirSync(dir)
+        .sort()
+        .map((name) => /^(\d+(?:\.\d+)?)-.*\.md$/.exec(name)?.[1])
+    : [];
+  return ids.filter((id) => ["202", "209", "210"].includes(id) || (Number.parseInt(id, 10) >= 216 && Number.parseInt(id, 10) <= 223));
+}
+
+/**
+ * Everything a freeze record lists, read from the tree: each table row with its file's sha256 and the values copied from
+ * it, every development gate with its rows and later-gate verdicts, and the owner gate records the criteria name. A
+ * file or value that is gone, a plan or a gate without a row: each is a named problem, never a silent gap.
+ */
+export async function freezeSources(root = ".", { table = freezeTable, criteria = MEMORY_MODEL_CRITERIA } = {}) {
+  const problems = [];
+  const read = async (path) => {
+    if (existsSync(join(root, path))) return await readFile(join(root, path), "utf8");
+    problems.push(`freeze-source-missing:${path}`);
+    return undefined;
+  };
+  const sources = [];
+  for (const { read: fields = {}, rows, verdicts, ...entry } of table.sources) {
+    const text = await read(entry.path);
+    if (text === undefined) continue;
+    const wanted = verdicts ? { status: "status", criteriaHash: "memoryModelCriteriaHash" } : fields;
+    const rowsKey = verdicts ? "rows" : rows;
+    const body = Object.keys(wanted).length || rowsKey ? JSON.parse(text) : undefined;
+    const values = {};
+    for (const [name, path] of Object.entries(wanted)) {
+      const value = pick(body, path);
+      if (value === undefined) problems.push(`freeze-source-value-missing:${entry.id}.${name}`);
+      else values[name] = value;
+    }
+    if (rowsKey) {
+      values.rows = gateRows(pick(body, rowsKey));
+      if (!Object.keys(values.rows).length) problems.push(`freeze-source-value-missing:${entry.id}.rows`);
+      // JSON drops an undefined status, so the record would list the gate without that row.
+      for (const [row, status] of Object.entries(values.rows))
+        if (typeof status !== "string" || !status) problems.push(`freeze-source-value-missing:${entry.id}.rows.${row}`);
+    }
+    sources.push({ ...entry, sha256: sha256(text), ...(Object.keys(values).length ? { values } : {}) });
+  }
+  const decisions = await read(DECISIONS_210);
+  const laterGates = decisions === undefined ? [] : (JSON.parse(decisions).laterGates ?? []);
+  if (decisions !== undefined && !laterGates.length) problems.push("freeze-source-value-missing:laterGates");
+  // A gate read more than once has several verdict files; one left out of the table would go unseen behind the others.
+  const verdictFiles = new Bun.Glob(`${GATE_VERDICTS}/*/verdicts*.json`);
+  for (const path of [...verdictFiles.scanSync({ cwd: root })].sort())
+    if (!table.sources.some((source) => source.path === path)) problems.push(`freeze-verdicts-unlisted:${path}`);
+  const gates = {};
+  for (const [gate, spec] of Object.entries(criteria.gates)) {
+    if (typeof spec !== "object" || gate === "A") continue;
+    const record = await read(spec.record);
+    const listed = sources.filter((source) => source.gate === gate);
+    if (!listed.some((source) => source.values)) problems.push(`freeze-gate-unlisted:${gate}`);
+    gates[gate] = {
+      plan: String(spec.plan),
+      component: spec.component,
+      ...(spec.disposition ? { disposition: spec.disposition } : {}),
+      ownerGate: { path: spec.record, sha256: record === undefined ? null : sha256(record) },
+      verdicts: listed.map((source) => ({ source: source.id, sha256: source.sha256, ...source.values })),
+      laterGates: laterGates.filter((row) => row.gate === gate || row.gate.startsWith(`${gate} (`)),
+    };
+  }
+  const plans = freezePlans(root);
+  for (const plan of plans) if (!sources.some((source) => source.plans.includes(plan))) problems.push(`freeze-plan-unlisted:${plan}`);
+  return { sources, gates, laterGates, plans, problems };
+}
+
+/**
+ * Features a later gate handed to the owner and nobody has decided. A row closes one only when it comes after it and
+ * cites the owner with a date no earlier than the hand-over, as `(owner, 2026-12-27)`. So neither an unrelated verdict
+ * that quotes an older owner decision nor "still waiting for the owner" closes it.
+ */
+export function openOwnerVerdicts(laterGates = []) {
+  const open = new Map();
+  for (const row of laterGates) {
+    if (/\bto the owner\b/i.test(row.verdict)) open.set(row.feature, row.date);
+    else if ([...row.verdict.matchAll(/\bowner,? (\d{4}-\d{2}-\d{2})/gi)].some(([, date]) => date >= open.get(row.feature)))
+      open.delete(row.feature);
+  }
+  return [...open.keys()];
+}
+
+/**
+ * Pure verdict on a freeze: one named blocker per reason it may not be taken. Anything not given is a blocker, so a
+ * caller that forgets an input is refused. It holds no margin, model or arm: the A-dev report carries the owner's.
+ */
+export function freezeBlockers({
+  tree,
+  cachePin,
+  suite,
+  frozenHash,
+  aDev,
+  problems = ["freeze-sources-not-read"],
+  laterGates,
+  ownerItems,
+  criteria = "memory-model-criteria-not-verified",
+  out = [],
+  slimmed = ["slimmed-record-missing"],
+  defaultsCurrent,
+} = {}) {
+  const blockers = [];
+  if (!tree?.commit) blockers.push("tree-state-unknown");
+  if (tree?.changed?.length) blockers.push(`tree-dirty:${tree.changed.length}`);
+  if (tree?.ignored?.length) blockers.push(`frozen-paths-hold-ignored-files:${tree.ignored.length}`);
+  for (const path of tree?.ignoredEvidence ?? []) blockers.push(`freeze-source-ignored:${path}`);
+  blockers.push(...out);
+  blockers.push(...(cachePin ?? ["cache-stability-record-missing"]));
+  if (suite?.fail !== 0 || !FREEZE_PREFIX_TESTS.every((name) => suite.passed?.includes(name))) blockers.push("freeze-prefix-suite-failed");
+  if (criteria) blockers.push(criteria);
+  if (defaultsCurrent !== true) blockers.push("freeze-defaults-file-stale");
+  blockers.push(...slimmed, ...problems);
+  if (!laterGates || !ownerItems) blockers.push("owner-decisions-not-read");
+  for (const feature of openOwnerVerdicts(laterGates)) blockers.push(`owner-decision-open:${feature}`);
+  for (const item of ownerItems ?? []) if (!item.answer || !item.by || !item.decidedAt) blockers.push(`owner-decision-open:${item.id}`);
+  if (!aDev) blockers.push("a-dev-report-missing");
+  else {
+    if (!frozenHash || aDev.frozenProductHash !== frozenHash) blockers.push("a-dev-report-of-another-product");
+    // Anything short of a pass stands only on the owner's recorded word.
+    const accepted = aDev.ownerAcceptance;
+    if (aDev.verdict !== "pass" && !(accepted?.by && accepted?.at && accepted?.text)) blockers.push("a-dev-report-not-accepted");
+  }
+  return blockers;
+}
+
+/**
+ * The tree a freeze names: its commit, what differs from it, git-ignored files that the frozen hash would count, and
+ * which of the `evidence` files git ignores: `git status` stays silent about both.
+ */
+export function freezeTree(root = ".", { except = [], evidence = [] } = {}) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64_000_000 });
+  const list = (text) => text.split("\0").filter(Boolean);
+  const ignored = (paths) => list(git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...paths));
+  return {
+    commit: git("rev-parse", "HEAD").trim(),
+    branch: git("rev-parse", "--abbrev-ref", "HEAD").trim(),
+    changed: list(git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"))
+      .map((line) => line.slice(3))
+      .filter((path) => !except.includes(path)),
+    ignored: ignored(FROZEN_PRODUCT_PATHS).filter((path) => !isProductTestPath(path)),
+    ignoredEvidence: evidence.length ? ignored(evidence) : [],
+  };
+}
+
+/** Why the record may not go to `path`. The dirty-tree check skips this one file, so it may be only a freeze record. */
+async function freezeOutBlockers(root, path) {
+  if ([...FROZEN_PRODUCT_PATHS, ...HARNESS_PATHS].some((dir) => path === dir || path.startsWith(`${dir}/`)))
+    return ["freeze-out-inside-a-hashed-path"];
+  if (!existsSync(join(root, path))) return [];
+  try {
+    if (JSON.parse(await readFile(join(root, path), "utf8")).kind === FREEZE_KIND) return [];
+  } catch {}
+  return ["freeze-out-is-another-file"];
+}
+
+/** The defaults the code resolves today: the session tiers, long-term memory bare and per preset, and Sleep's caps. */
+export async function freezeDefaults() {
+  const { defaultSnapshot } = await import("../ablations.mjs");
+  const { memoryFabricConfigSchema, resolveMemoryFabricConfig, resolveMemorySystemComponents } = await import(
+    "@arnilo/prism-memory-system"
+  );
+  const sleep = {};
+  for (const file of ["runner", "semanticize", "procedures", "triggers"])
+    for (const [name, value] of Object.entries(await import(`../../../packages/memory/system/src/sleep/${file}.ts`)))
+      if (name.startsWith("DEFAULT_")) sleep[name] = value;
+  const preset = (name) => {
+    const { scopes: _scopes, tools: _tools, store: _store, ...fields } = resolveMemoryFabricConfig({ preset: name });
+    return fields;
+  };
+  // Through JSON, as the record and `defaults.json` hold them: an undefined field is no field.
+  return JSON.parse(
+    JSON.stringify({
+      components: resolveMemorySystemComponents(),
+      ...defaultSnapshot(),
+      presets: Object.fromEntries(memoryFabricConfigSchema.properties.preset.enum.map((name) => [name, preset(name)])),
+      sleep,
+    }),
+  );
+}
+
+/** Collect what a freeze of `root` would record and every reason it may not be taken. Writes nothing. */
+export async function readFreeze({
+  root = ".",
+  out = FREEZE_RECORD,
+  run = runPrefixSuite,
+  table,
+  criteria,
+  defaults = freezeDefaults,
+} = {}) {
+  const used = table ?? freezeTable;
+  // First: the suite takes the longest, and the tree must be read as it is after it.
+  const suite = run(root, FREEZE_PREFIX_SUITE);
+  const json = async (path) => (existsSync(join(root, path)) ? JSON.parse(await readFile(join(root, path), "utf8")) : undefined);
+  const text = async (path) => (existsSync(join(root, path)) ? sha256(await readFile(join(root, path), "utf8")) : undefined);
+  const { sources, gates, laterGates, plans, problems } = await freezeSources(root, { table: used, criteria });
+  const report = await json(used.aDevReport);
+  const aDev = report && {
+    path: used.aDevReport,
+    sha256: await text(used.aDevReport),
+    frozenProductHash: report.frozenProductHash,
+    verdict: report.verdict,
+    ...(report.ownerAcceptance ? { ownerAcceptance: report.ownerAcceptance } : {}),
+    // The measured configuration is not the shipped defaults; the record keeps both.
+    ...(report.arms ? { arms: report.arms } : {}),
+  };
+  let criteriaHash;
+  let criteriaBlocker = null;
+  try {
+    criteriaHash = verifyMemoryModelCriteria(criteria);
+  } catch {
+    criteriaBlocker = "memory-model-criteria-invalid";
+  }
+  const resolved = await defaults();
+  const snapshot = (await json("scripts/memory-bench/defaults.json"))?.defaults;
+  const frozenHash = await frozenProductFingerprint(root);
+  const outPath = relative(resolve(root), resolve(root, out));
+  const evidence = [...sources.map((source) => source.path), ...Object.values(gates).map((gate) => gate.ownerGate.path), used.aDevReport];
+  const tree = freezeTree(root, { except: [outPath], evidence: [...new Set(evidence)] });
+  const blockers = freezeBlockers({
+    tree,
+    cachePin: await cachePinBlockers(root),
+    suite,
+    frozenHash,
+    aDev,
+    problems,
+    laterGates,
+    ownerItems: used.ownerItems,
+    criteria: criteriaBlocker,
+    out: await freezeOutBlockers(root, outPath),
+    slimmed: slimmedRecordBlockers({
+      record: await json(`${SLIMMED}/record.json`),
+      decisions: await json(DECISIONS_210),
+      goldenSha256: await text(REMOVAL_GOLDEN),
+      equivalenceSha256: await text(`${SLIMMED}/equivalence.json`),
+    }),
+    defaultsCurrent: stableHash(snapshot ?? null) === stableHash({ observational: resolved.observational, fabric: resolved.fabric }),
+  });
+  const beside = async (paths, hash, tests) => ({ hash: await hash, paths: [...paths], tests });
+  const record = {
+    kind: FREEZE_KIND,
+    version: 1,
+    plan: 223,
+    task: 1,
+    commit: tree.commit,
+    branch: tree.branch,
+    product: {
+      frozen: { hash: frozenHash, paths: [...FROZEN_PRODUCT_PATHS], tests: "excluded", parts: await frozenProductParts(root) },
+      // The older hashes of the same tree, so a reader can compare it with earlier evidence.
+      gateProduct: await beside(MEMORY_PRODUCT_PATHS, sourceFingerprint([...MEMORY_PRODUCT_PATHS], root), "included"),
+      productFingerprint: await beside(FINGERPRINT_PATHS, productFingerprint(root), "excluded"),
+      cachePin: await beside(PREFIX_PRODUCT_PATHS, sourceFingerprint(PREFIX_PRODUCT_PATHS, root), "included"),
+      ontology: await beside(ONTOLOGY_PRODUCT_PATHS, sourceFingerprint(ONTOLOGY_PRODUCT_PATHS, root), "included"),
+      measuredBefore: sources
+        .filter((source) => source.group === "measured-product")
+        .map(({ id, label, path, values }) => ({ id, label, path, ...values })),
+    },
+    harnessHash: await sourceFingerprint(HARNESS_PATHS, root),
+    criteria: { memoryModelCriteriaHash: criteriaHash, pins: (criteria ?? MEMORY_MODEL_CRITERIA).acceptance?.pinsCriteria },
+    cacheStability: {
+      record: { path: `${CACHE_STABILITY}/record.json`, sha256: await text(`${CACHE_STABILITY}/record.json`) },
+      equivalence: {
+        path: `${CACHE_STABILITY}/equivalence.json`,
+        sha256: await text(`${CACHE_STABILITY}/equivalence.json`),
+        status: (await json(`${CACHE_STABILITY}/equivalence.json`))?.status,
+        meaning: "`different` means cells of the base product may not be merged with new ones; it never means unchanged.",
+      },
+      suite: { files: FREEZE_PREFIX_SUITE, ...suite },
+    },
+    defaults: resolved,
+    aDev,
+    ownerItems: used.ownerItems,
+    plans,
+    gates,
+    sources,
+    note: "Written by readiness.mjs --freeze. A product change after it moves product.frozen.hash and needs a new record; never edit this one.",
+  };
+  return { record, blockers };
+}
+
+/** Write the freeze record, or refuse with every blocker and write nothing. */
+export async function writeFreezeRecord({ root = ".", out = FREEZE_RECORD, ...options } = {}) {
+  const { record, blockers } = await readFreeze({ root, out, ...options });
+  if (blockers.length) throw Object.assign(new Error(`FreezeBlocked: ${blockers.join(", ")}`), { name: "FreezeBlocked", blockers });
+  const path = resolve(root, out);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(record, null, 2)}\n`);
+  return record;
+}
+
+/**
+ * The product pin of gates A-dev and A. Their manifests name the whole product, which `assertCacheStabilityPin` refuses:
+ * it compares every manifest hash with the long-term-memory one. Both gates need the manifest to name the tree's frozen
+ * hash (`frozenProductHash`) and the cache-stability record to pass. Gate A also needs the freeze record of that product,
+ * named by its sha256 (`freezeRecordSha256`); A-dev runs before the record exists.
+ */
+export async function assertFreezePin(manifest, { gate, root = ".", record: path = FREEZE_RECORD } = {}) {
+  if (gate !== "A-dev" && gate !== "A") throw new Error(`FreezePin: gate must be A-dev or A (got ${gate})`);
+  const frozenHash = await frozenProductFingerprint(root);
+  const blockers = await cachePinBlockers(root);
+  if (manifest?.frozenProductHash !== frozenHash) blockers.push("freeze-manifest-unpinned");
+  if (gate === "A") {
+    const text = existsSync(join(root, path)) ? await readFile(join(root, path), "utf8") : undefined;
+    if (text === undefined) blockers.push("freeze-record-missing");
+    else {
+      if (JSON.parse(text).product?.frozen?.hash !== frozenHash) blockers.push("freeze-product-changed");
+      if (manifest?.freezeRecordSha256 !== sha256(text)) blockers.push("freeze-manifest-record-unpinned");
+    }
+  }
+  if (blockers.length) throw new Error(`FreezePin: ${blockers.join(", ")}`);
+  return manifest;
 }
 
 /** A live quota refusal outranks older successful probes and invalidates their evidence pin. */
@@ -1043,6 +1397,20 @@ if (import.meta.main) {
       `slimmed ${record.cacheStability.status}: ${record.removals.length} removals; product ${record.productHash.slice(0, 12)}; equivalence ${record.cacheStability.equivalence.status}`,
     );
     process.exitCode = record.cacheStability.status === "passed" ? 0 : 1;
+  } else if (process.argv.includes("--freeze")) {
+    const at = process.argv.indexOf("--out");
+    const out = at === -1 ? FREEZE_RECORD : process.argv[at + 1];
+    if (!out || out.startsWith("--")) throw new Error("MemoryBenchArguments: --out needs a path");
+    try {
+      const record = await writeFreezeRecord({ out });
+      console.log(`frozen: product ${record.product.frozen.hash.slice(0, 12)} at ${record.commit.slice(0, 8)}; ${out}`);
+    } catch (error) {
+      if (!error.blockers) throw error;
+      console.error(
+        `freeze refused, nothing written; ${error.blockers.length} blockers:\n${error.blockers.map((b) => `  ${b}`).join("\n")}`,
+      );
+      process.exitCode = 1;
+    }
   } else if (process.argv.includes("--cache-stability")) {
     const record = await writeCacheStabilityRecord();
     console.log(

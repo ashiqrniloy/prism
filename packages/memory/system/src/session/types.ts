@@ -278,6 +278,12 @@ export interface SourcesRecordedData {
   readonly cutBytes?: number;
   /** `record_task_state` calls the batch made: the task state is the owner's, so they are discarded and counted. */
   readonly taskStateSkipped?: number;
+  /**
+   * The batch's entry or event ids the memory trust scan refused (the linked model's own turns aside), with the scan's
+   * class. Their text is not on this branch, so the scan's answer is kept here: a long-term note that rests on one is
+   * written flagged `untrusted-source`.
+   */
+  readonly refusedSources?: Readonly<Record<string, string>>;
 }
 
 /** A session linked to this one's STM, as the latest {@link SESSION_LINK_RECORDED} record for its id says. */
@@ -590,7 +596,9 @@ export function isSourcesRecordedData(value: unknown): value is SourcesRecordedD
     isMemoryObservationSource(value.source) &&
     Array.isArray(value.observations) &&
     (value.coversUpToId === undefined || (typeof value.coversUpToId === "string" && value.coversUpToId.length > 0)) &&
-    [value.entries, value.bytes, value.failuresSkipped, value.cutEntries, value.cutBytes, value.taskStateSkipped].every(isCount)
+    [value.entries, value.bytes, value.failuresSkipped, value.cutEntries, value.cutBytes, value.taskStateSkipped].every(isCount) &&
+    (value.refusedSources === undefined ||
+      (isRecord(value.refusedSources) && Object.values(value.refusedSources).every((item) => typeof item === "string")))
   );
 }
 

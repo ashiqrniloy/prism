@@ -1,0 +1,209 @@
+{
+  "kind": "223-adev-run",
+  "journal": {
+    "campaignId": "campaign-8891cfb947e9",
+    "status": "finished",
+    "ceiling": 2000000000,
+    "spend": 47295627,
+    "attempts": [
+      {
+        "attemptId": "223-adevs.work-outcome.P@1",
+        "jobId": "223-adevs.work-outcome.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 399039
+      },
+      {
+        "attemptId": "223-adevs.work-outcome.agent-sleep@1",
+        "jobId": "223-adevs.work-outcome.agent-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 773571
+      },
+      {
+        "attemptId": "223-adevs.work-outcome.agent@1",
+        "jobId": "223-adevs.work-outcome.agent",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 739593
+      },
+      {
+        "attemptId": "223-adevs.locomo.P@1",
+        "jobId": "223-adevs.locomo.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 21860
+      },
+      {
+        "attemptId": "223-adevs.locomo.full-r@1",
+        "jobId": "223-adevs.locomo.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 67684
+      },
+      {
+        "attemptId": "223-adevs.ama-bench.P@1",
+        "jobId": "223-adevs.ama-bench.P",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 472478
+      },
+      {
+        "attemptId": "223-adevs.ama-bench.agent@1",
+        "jobId": "223-adevs.ama-bench.agent",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 595453
+      },
+      {
+        "attemptId": "223-adevs.lifecycle.full-r@1",
+        "jobId": "223-adevs.lifecycle.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1544794
+      },
+      {
+        "attemptId": "223-adevs.long.sbl-sc-05.memory-off-llm@1",
+        "jobId": "223-adevs.long.sbl-sc-05.memory-off-llm",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 1035771
+      },
+      {
+        "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+        "jobId": "223-adevs.long.sbl-sc-05.STM-only",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 1222032
+      },
+      {
+        "attemptId": "223-adevs.probe-beam-100k.full-r@1",
+        "jobId": "223-adevs.probe-beam-100k.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 216681
+      },
+      {
+        "attemptId": "223-adevs.probe-memoryagentbench-cr.full-r@1",
+        "jobId": "223-adevs.probe-memoryagentbench-cr.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 179149
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-adevs.locomo.P",
+      "attemptId": "223-adevs.locomo.P@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/smoke/P/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 21860
+    },
+    {
+      "id": "223-adevs.locomo.full-r",
+      "attemptId": "223-adevs.locomo.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 67684
+    },
+    {
+      "id": "223-adevs.work-outcome.P",
+      "attemptId": "223-adevs.work-outcome.P@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 399039
+    },
+    {
+      "id": "223-adevs.ama-bench.P",
+      "attemptId": "223-adevs.ama-bench.P@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 40500000
+    },
+    {
+      "id": "223-adevs.ama-bench.agent",
+      "attemptId": "223-adevs.ama-bench.agent@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 595453
+    },
+    {
+      "id": "223-adevs.long.sbl-sc-05.memory-off-llm",
+      "attemptId": "223-adevs.long.sbl-sc-05.memory-off-llm@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1035771
+    },
+    {
+      "id": "223-adevs.work-outcome.agent",
+      "attemptId": "223-adevs.work-outcome.agent@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 739593
+    },
+    {
+      "id": "223-adevs.probe-beam-100k.full-r",
+      "attemptId": "223-adevs.probe-beam-100k.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/probe-beam-100k/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 216681
+    },
+    {
+      "id": "223-adevs.long.sbl-sc-05.STM-only",
+      "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1222032
+    },
+    {
+      "id": "223-adevs.probe-memoryagentbench-cr.full-r",
+      "attemptId": "223-adevs.probe-memoryagentbench-cr.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/probe-memoryagentbench-cr/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 179149
+    },
+    {
+      "id": "223-adevs.work-outcome.agent-sleep",
+      "attemptId": "223-adevs.work-outcome.agent-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 773571
+    },
+    {
+      "id": "223-adevs.lifecycle.full-r",
+      "attemptId": "223-adevs.lifecycle.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1544794
+    }
+  ]
+}

@@ -52,6 +52,13 @@ export const DEFAULT_STM_INSTRUCTION = [
   "Call record_task_state whenever you record a new request and when the goal, open questions, decisions, or next steps change; list assumptions without user confirmation under openQuestions.",
 ].join(" ");
 
+/**
+ * The request's last line. A model that sends one call per reply starts with the user's request and, unprompted, often
+ * stops before recording how the work ended (plan 223 Task 0.6).
+ */
+export const STM_CLOSING_RULE =
+  "Record every event these messages need, several calls in one reply when you can: what was asked, what was done and how it ended. Then stop.";
+
 /** Characters of a recent record's description the STM index shows. */
 export const STM_INDEX_DESCRIPTION_CHARS = 120;
 
@@ -434,6 +441,7 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
           ...(index.length
             ? ["Recent STM records (id, kind, first 120 characters). Do not re-record these; use supersedes to replace one:", ...index]
             : []),
+          STM_CLOSING_RULE,
         ],
         limits.maxMessageBytes,
         "Short-term memory prompt",
@@ -443,7 +451,7 @@ export async function runStm(options: RunStmOptions): Promise<readonly MemoryObs
       // refused (the model repeats them next turn) instead of failing the pass, which discarded every event of it and
       // re-sent a larger batch next time.
       onToolCallLimit: "refuse",
-      // A clean recording turn ends the pass: the model's next turn would be a closing reply that records nothing.
+      // A clean turn of several calls ends the pass: the model's next turn would be a closing reply that records nothing.
       endAfterCleanTurn: options.endAfterCleanTurn ?? true,
     });
   // Plan 218.3 Task 12: a reasoning model that spends its whole output before any call has not read the batch. It is
