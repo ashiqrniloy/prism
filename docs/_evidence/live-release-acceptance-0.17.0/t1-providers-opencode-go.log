@@ -1,0 +1,79 @@
+$ bun scripts/live-matrix.mjs
+[live-matrix] building workspaces (fresh dist for suite commands)...
+$ bun run build:core
+$ bun scripts/with-build-lock.mjs tsc && bun scripts/emit-manifest-schema.mjs
+
+[live-matrix: providers/opencode-go] $ bun test --timeout=0 src/__tests__/live.test.ts  (cwd: packages/providers/opencode-go)
+bun test v1.4.5 (a7733435c)
+
+
+src/__tests__/live.test.ts:
+
+[opencode-go live] openai text usage: {"inputTokens":27,"outputTokens":90,"totalTokens":117,"cacheReadTokens":0,"metadata":{"reasoningTokens":81}}
+
+(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_text_generation_streams_and_leaks_no_secret [3137.51ms]
+
+[opencode-go live] openai tool-loop turn1 usage: {"inputTokens":215,"outputTokens":163,"totalTokens":378,"cacheReadTokens":0,"cacheWriteTokens":0,"metadata":{"reasoningTokens":147}}
+
+[opencode-go live] openai tool-loop turn2 usage: {"inputTokens":405,"outputTokens":134,"totalTokens":539,"cacheReadTokens":0,"cacheWriteTokens":0,"metadata":{"reasoningTokens":98}}
+
+(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_two_turn_tool_loop_with_thinking_replay [5984.20ms]
+
+[opencode-go live] openai structured output usage: {"inputTokens":31,"outputTokens":767,"totalTokens":798,"cacheReadTokens":0,"cacheWriteTokens":0,"metadata":{"reasoningTokens":757}}
+
+(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_structured_output [9013.17ms]
+
+578 |     assert.equal(
+579 |       result.status,
+580 |       "completed",
+581 |       `structured tool-loop run ended ${result.status}${result.error ? `: ${result.error.message}` : ""}`,
+582 |     );
+583 |     assert.ok(toolCalls > 0, "structured tool-loop run executed no tool call");
+                 ^
+AssertionError: structured tool-loop run executed no tool call
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:583:12)
+      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1096:19
+(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_structured_output_with_tool_calls [2540.53ms]
+
+(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_abort_signal_is_observed_before_first_request [1.16ms]
+
+(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_error_response_leaks_no_secret [1210.15ms]
+
+[opencode-go live] chat-route cache probe: turn1 {read:0, write:0} turn2 {read:0, write:0}
+
+734 |   const u2 = turn2Events.find((e) => e.type === "usage")?.usage;
+735 |   console.info(
+736 |     `[${options.provider.id} live] chat-route cache probe: turn1 {read:${u1?.cacheReadTokens ?? 0}, write:${u1?.cacheWriteTokens ?? 0}} ` +
+737 |       `turn2 {read:${u2?.cacheReadTokens ?? 0}, write:${u2?.cacheWriteTokens ?? 0}}`,
+738 |   );
+739 |   assert.ok((u2?.cacheReadTokens ?? 0) > 0, "Warm chat-route replay reported no cached tokens");
+               ^
+AssertionError: Warm chat-route replay reported no cached tokens
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at liveScenarioCacheProbe (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:739:10)
+      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1142:17
+(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_warm_prefix_cache_probe [7082.75ms]
+
+ 5 pass
+ 2 fail
+Ran 7 tests across 1 file. [29.14s]
+
+[live-matrix] failed  providers/opencode-go (29.2s) — exit 1
+
+live-matrix: 0 ran, 0 skipped, 1 failed, 0 planned (filter: providers/opencode-go)
+e2e-coverage: 98/102 surfaces covered, 4 pending (mode: baseline)
+report: docs/_evidence/live-matrix-report.json + .md
+error: script "test:live" exited with code 1

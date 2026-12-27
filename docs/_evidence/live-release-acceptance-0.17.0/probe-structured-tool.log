@@ -1,0 +1,124 @@
+model caps {"input":["text"],"output":["text"],"reasoning":true,"tools":true,"streaming":true,"structuredOutput":"json_schema"} {"preserveThinking":true,"route":"openai"} {"kind":"implicit"}
+[
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "{\""
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "location"
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "\":"
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": " \"Tokyo\""
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": " "
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": " ,"
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": " \"temperature"
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "\": "
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": " \""
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "??"
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "?\""
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "text",
+      "text": "}"
+    }
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 235,
+      "outputTokens": 95,
+      "totalTokens": 330,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "metadata": {
+        "reasoningTokens": 76
+      }
+    }
+  },
+  {
+    "type": "content_delta",
+    "content": {
+      "type": "thinking",
+      "text": "We need to call get_weather for Tokyo. The tool has parameters city or location. We can use location=\"Tokyo\" or city=\"Tokyo\". Let's use location=\"Tokyo\". Then after it returns, reply with a JSON object giving the location and the temperature it reported. Need to wait for tool result first.\n\nWe should make the tool call now.",
+      "data": "{\"type\":\"reasoning.text\",\"text\":\"We need to call get_weather for Tokyo. The tool has parameters city or location. We can use location=\\\"Tokyo\\\" or city=\\\"Tokyo\\\". Let's use location=\\\"Tokyo\\\". Then after it returns, reply with a JSON object giving the location and the temperature it reported. Need to wait for tool result first.\\n\\nWe should make the tool call now.\",\"format\":\"unknown\",\"index\":0}",
+      "signature": "[{\"type\":\"reasoning.text\",\"text\":\"We need to call get_weather for Tokyo. The tool has parameters city or location. We can use location=\\\"Tokyo\\\" or city=\\\"Tokyo\\\". Let's use location=\\\"Tokyo\\\". Then after it returns, reply with a JSON object giving the location and the temperature it reported. Need to wait for tool result first.\\n\\nWe should make the tool call now.\",\"format\":\"unknown\",\"index\":0}]"
+    }
+  },
+  {
+    "type": "done",
+    "usage": {
+      "inputTokens": 235,
+      "outputTokens": 95,
+      "totalTokens": 330,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "metadata": {
+        "reasoningTokens": 76
+      }
+    },
+    "stopReason": "end_turn",
+    "responseModel": "hy4-flash"
+  }
+]

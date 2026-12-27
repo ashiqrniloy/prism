@@ -1,0 +1,44 @@
+{
+  "seen": [
+    {
+      "sessionHeader": "probe-hy4-cache-1798409678171",
+      "stream": true,
+      "hasResponseFormat": false,
+      "messages": 2
+    },
+    {
+      "sessionHeader": "probe-hy4-cache-1798409678171",
+      "stream": true,
+      "hasResponseFormat": false,
+      "messages": 2
+    }
+  ],
+  "results": [
+    {
+      "label": "one",
+      "usage": {
+        "inputTokens": 247,
+        "outputTokens": 138,
+        "totalTokens": 385,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "metadata": {
+          "reasoningTokens": 135
+        }
+      }
+    },
+    {
+      "label": "two",
+      "usage": {
+        "inputTokens": 247,
+        "outputTokens": 203,
+        "totalTokens": 450,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "metadata": {
+          "reasoningTokens": 200
+        }
+      }
+    }
+  ]
+}

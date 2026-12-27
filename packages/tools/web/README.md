@@ -407,6 +407,9 @@ interface WebFetchService {
 `maxBytes` lowers the Markdown kept and sets `sourceTruncated`; it is clamped to `maxMarkdownBytes`,
 so the service bound is the only one a consumer (the wiki and RAG loaders) can tighten.
 
+
+**Live-account status (0.17.0).** `web_crawl` was run once against public `https://example.com/` (1 page) and once against public `https://www.iana.org/` (3 pages, `robots.txt` read, truncated at `maxPages: 3`).
+
 ## Egress policy
 
 `egress` is the policy object of `@arnilo/prism/net`. The fields and the order of the checks are described in

@@ -355,10 +355,33 @@ describe("replies", () => {
     threadId: "t1",
     payload: { headers: Object.entries(headers).map(([name, value]) => ({ name, value })) },
   });
-  const outlook =
-    (message: JsonObject): Answer =>
-    (request) =>
-      request.method === "GET" ? message : new Response(null, { status: 202 });
+  const outlook = (
+    message: JsonObject,
+    options: { readonly defaultTo?: readonly string[]; readonly keepConfigured?: boolean } = {},
+  ): Answer => {
+    let draftState: JsonObject = {};
+    return (request) => {
+      // The reply path creates a draft, patches the approved recipients into it, reads them back, then sends.
+      if (request.method === "POST" && request.url.pathname.endsWith("/createReply")) {
+        draftState = {
+          id: "draft-1",
+          toRecipients: (options.defaultTo ?? []).map((address) => ({ emailAddress: { address } })),
+        };
+        return draftState;
+      }
+      if (request.url.pathname.endsWith("/messages/draft-1") || request.url.pathname.endsWith("/messages/draft-1/send")) {
+        if (request.method === "DELETE") return new Response(null, { status: 204 });
+        if (request.method === "POST" && request.url.pathname.endsWith("/send")) return new Response(null, { status: 202 });
+        if (request.method === "PATCH") {
+          if (!options.keepConfigured) draftState = { ...draftState, ...(request.body as JsonObject | undefined) };
+          return draftState;
+        }
+        if (request.method === "GET") return draftState;
+      }
+      if (request.method === "GET") return message;
+      return new Response(null, { status: 202 });
+    };
+  };
   const from = (address: string) => ({ emailAddress: { address } });
 
   it("reply_draft_checks_original_recipients", async () => {
@@ -387,14 +410,47 @@ describe("replies", () => {
     const { call, writes } = graph(outlook({ subject: "Q4", from: from("ann@corp.example") }), approved);
     const args = { messageId: "m1", bodyContents: "Thanks", to: "eve@evil.example", subject: "other" };
     expect(await call("m365_mail_draft_reply", args)).toMatchObject({ status: "executed" });
-    expect(writes()[0]?.url.pathname).toBe("/v1.0/me/messages/m1/reply");
-    const message = writes()[0]?.body?.message as JsonObject;
+    expect(writes().map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
+      "POST /v1.0/me/messages/m1/createReply",
+      "PATCH /v1.0/me/messages/draft-1",
+      "POST /v1.0/me/messages/draft-1/send",
+    ]);
+    const message = writes()[1]?.body as JsonObject;
     expect(message).toMatchObject({
       subject: "Re: Q4",
       body: { content: "Thanks" },
       toRecipients: [{ emailAddress: { address: "ann@corp.example" } }],
     });
-    expect(writes()[0]?.body).not.toHaveProperty("comment");
+    expect(message).not.toHaveProperty("comment");
+  });
+
+  it("graph_reply_reaches_only_approved_recipients", async () => {
+    // The original sender is outside the policy; Reply-To is approved. Graph's createReply draft may start with the
+    // sender in To, but the PATCH replaces it with the approved Reply-To and the read-back proves only that remains.
+    const message = { subject: "Q4", from: from("eve@outside.example"), replyTo: [from("ann@corp.example")] };
+    const { call, writes } = graph(outlook(message, { defaultTo: ["ann@corp.example", "eve@outside.example"] }), approved);
+    expect(await call("m365_mail_draft_reply", { messageId: "m1", bodyContents: "Thanks" })).toMatchObject({ status: "executed" });
+    expect(writes().map(({ method, url }) => `${method} ${url.pathname}`)).toEqual([
+      "POST /v1.0/me/messages/m1/createReply",
+      "PATCH /v1.0/me/messages/draft-1",
+      "POST /v1.0/me/messages/draft-1/send",
+    ]);
+    expect(writes()[1]?.body).toMatchObject({
+      toRecipients: [{ emailAddress: { address: "ann@corp.example" } }],
+    });
+    for (const write of writes()) expect(JSON.stringify(write.body ?? {})).not.toContain("eve@outside.example");
+  });
+
+  it("graph_reply_refuses_a_draft_that_keeps_an_unapproved_recipient", async () => {
+    const message = { subject: "Q4", from: from("eve@outside.example"), replyTo: [from("ann@corp.example")] };
+    const { call, writes } = graph(
+      outlook(message, { defaultTo: ["ann@corp.example", "eve@outside.example"], keepConfigured: true }),
+      approved,
+    );
+    await expect(call("m365_mail_draft_reply", { messageId: "m1", bodyContents: "Thanks" })).rejects.toThrow(
+      /recipients outside the approved set/,
+    );
+    expect(writes().some(({ url }) => url.pathname.endsWith("/send"))).toBe(false);
   });
 
   it("a Gmail reply to a quoted name with a comma joins its thread with an encoded subject", async () => {
@@ -434,7 +490,8 @@ describe("replies", () => {
   it("a resumed reply keeps its recipients and reads nothing again", async () => {
     let sender = "ann@corp.example";
     let ready = false;
-    const { call, sent, writes } = graph((request) => outlook({ subject: "Q4", from: from(sender) })(request), {
+    const answer = outlook({ subject: "Q4", from: from(sender) });
+    const { call, sent, writes } = graph(answer, {
       approval: { isApproved: () => ready },
       externalRecipients: CORP,
     });
@@ -445,8 +502,8 @@ describe("replies", () => {
     const resume = { draftId: pending.draftId as string, revision: pending.revision as number };
     await expect(call("m365_mail_draft_reply", { ...resume, messageId: "m2" })).rejects.toThrow("messageId cannot change on a draft");
     expect(await call("m365_mail_draft_reply", resume)).toMatchObject({ status: "executed" });
-    expect(sent.filter(({ method }) => method === "GET")).toHaveLength(1);
-    expect(JSON.stringify(writes()[0]?.body)).toContain("ann@corp.example");
+    expect(sent.filter(({ method, url }) => method === "GET" && url.pathname.endsWith("/messages/m1"))).toHaveLength(1);
+    expect(JSON.stringify(writes()[1]?.body)).toContain("ann@corp.example");
   });
 
   it("a failed read of the message is retryable and sends nothing", async () => {

@@ -1,0 +1,12 @@
+bun test v1.4.5 (a7733435c)
+
+packages/tools/browser/src/__tests__/live.test.ts:
+(pass) a remote browser over CDP > the_package_browses_guards_hops_and_leaves_the_browser_running [2256.97ms]
+(pass) a remote browser over CDP > back_and_forward_work_with_the_back_forward_cache [574.51ms]
+(pass) a remote browser over CDP > a_cut_connection_is_reconnected_on_the_next_open [786.06ms]
+(pass) a remote browser over CDP > proxies_uploads_and_downloads_work_over_the_connection [898.63ms]
+
+ 4 pass
+ 30 filtered out
+ 0 fail
+Ran 4 tests across 1 file. [6.28s]

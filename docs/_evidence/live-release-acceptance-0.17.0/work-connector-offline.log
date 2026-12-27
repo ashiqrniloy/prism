@@ -1,0 +1,73 @@
+bun test v1.4.5 (a7733435c)
+
+packages/tools/work/src/connectors/__tests__/calendar-body.test.ts:
+(pass) event times > outlook_times_are_sent_as_the_utc_moment [23.03ms]
+(pass) event times > a_time_without_an_offset_is_refused_before_anything_is_asked [4.16ms]
+(pass) event times > a_listed_outlook_time_says_its_zone_and_can_be_sent_back [2.62ms]
+(pass) the guest list of an update > a_google_guest_who_stays_keeps_the_answer [6.73ms]
+(pass) the guest list of an update > an_outlook_room_stays_a_room [2.20ms]
+(pass) the guest list of an update > an_answer_after_the_draft_does_not_stop_the_send_and_the_draft_does_not_hold_it [2.68ms]
+(pass) what a download declares > a_download_that_can_write_a_file_declares_write [0.93ms]
+
+packages/tools/work/src/connectors/__tests__/connector-ops-package.test.ts:
+(pass) connector operations in the package > unsupported_op_is_not_registered_and_noted [47.32ms]
+(pass) connector operations in the package > a download goes to the host's artifact store when it provides one [114.73ms]
+(pass) the kernel's approval of a write on a message or event > calendar_delete_is_a_write_and_asks_in_kernel_mode [115.88ms]
+(pass) the kernel's approval of a write on a message or event > a guest invited while the run is suspended is not notified [64.43ms]
+(pass) the kernel's approval of a write on a message or event > a reply is asked for with its recipient, and refused when the recipient changed [103.95ms]
+(pass) the kernel's approval of a write on a message or event > a denied guest is refused before anyone is asked [19.08ms]
+(pass) the kernel's approval of a write on a message or event > a read that fails just before the send is known not to have sent and can be tried again [61.94ms]
+
+packages/tools/work/src/connectors/__tests__/connector-ops.test.ts:
+(pass) mail search > graph_mail_search_lists_matches [2.66ms]
+(pass) mail search > gmail_search_passes_the_query [1.67ms]
+(pass) mail search > the m365 CLI search asks for at most 25 messages and pages by offset [1.00ms]
+(pass) mail search > refuses an empty or oversized query and a foreign cursor [0.41ms]
+(pass) file search > sharepoint_search_returns_drive_items [1.10ms]
+(pass) file search > a search POST is retried like a read, a write is not [2.86ms]
+(pass) file search > downloads a found file from its own drive [6.60ms]
+(pass) mail attachments > attachment_get_is_scanned_and_capped [3.49ms]
+(pass) mail attachments > a link attachment has no bytes [0.38ms]
+(pass) mail attachments > no download tool exists without a scan [0.29ms]
+(pass) mail attachments > a Gmail attachment larger than the response cap downloads over HTTP [35.91ms]
+(pass) mail attachments > the gws CLI reads a small attachment and says when one needs HTTP [4.45ms]
+(pass) mail attachments > m365_mail_get lists the attachments of a message that has some [1.26ms]
+(pass) replies > reply_draft_checks_original_recipients [4.35ms]
+(pass) replies > an Outlook reply carries the approved recipients, subject and body [2.71ms]
+(pass) replies > graph_reply_reaches_only_approved_recipients [3.17ms]
+(pass) replies > graph_reply_refuses_a_draft_that_keeps_an_unapproved_recipient [3.17ms]
+(pass) replies > a Gmail reply to a quoted name with a comma joins its thread with an encoded subject [4.91ms]
+(pass) replies > a header of the original cannot add a header to the reply [1.65ms]
+(pass) replies > a resumed reply keeps its recipients and reads nothing again [2.26ms]
+(pass) replies > a failed read of the message is retryable and sends nothing [0.59ms]
+(pass) replies > the gws CLI sends a reply through the message send method [1.29ms]
+(pass) calendar guests > calendar_update_attendees_go_through_recipient_policy [5.02ms]
+(pass) calendar guests > without a policy an event with guests is refused and one without is not [1.88ms]
+(pass) calendar guests > sends guests as each provider takes them [7.50ms]
+(pass) calendar guests > refuses attendees that are not plain addresses and an update that changes nothing [2.39ms]
+(pass) calendar guests > a guest list that could not be read whole is refused [2.14ms]
+(pass) calendar guests > checks another organizer, and skips only the user on their own calendar and Google's rooms [3.26ms]
+(pass) calendar guests > checks an organizer the event does not say is the user [1.01ms]
+(pass) calendar guests > refuses a recurring series, whose occurrences can have other guests, and writes one occurrence [1.95ms]
+(pass) calendar guests > lists the occurrences of a Google series on request [0.99ms]
+(pass) calendar guests > the m365 CLI names a user for the event commands that need one [1.24ms]
+(pass) calendar guests > guests that changed after the draft was made are refused at the send [1.12ms]
+(pass) calendar guests > a failed last read leaves the draft approved, and the next call sends it [1.72ms]
+(pass) calendar guests > an error of the token source or an abort before the send leaves the draft approved [2.59ms]
+(pass) calendar guests > an adapter that cannot read the event or message offers no write on it [0.26ms]
+(pass) ids in a request path > a dot segment cannot turn an event delete into a calendar delete [1.08ms]
+(pass) ids in a request path > the m365 CLI refuses an id with path or query characters [0.37ms]
+(pass) addresses mail software could read as another > an encoded word is no reply address [0.58ms]
+(pass) addresses mail software could read as another > a policy that looks at the end of the address does not let one through [0.98ms]
+
+packages/tools/work/src/connectors/__tests__/gws-live.test.ts:
+(skip) live: gws gmail +send accepts --name=value with a dash-leading value
+
+1 tests skipped:
+(skip) live: gws gmail +send accepts --name=value with a dash-leading value
+
+ 54 pass
+ 1 skip
+ 0 fail
+ 277 expect() calls
+Ran 55 tests across 4 files. [891.00ms]

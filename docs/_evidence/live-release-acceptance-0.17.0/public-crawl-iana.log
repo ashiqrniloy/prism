@@ -1,0 +1,3 @@
+status completed
+crawl {"url":"https://www.iana.org/","pages":["https://www.iana.org/","https://www.iana.org/about","https://www.iana.org/domains"],"visited":3,"skipped":[],"truncated":true}
+entries [{"url":"https://www.iana.org/robots.txt","status":200,"bytes":24},{"url":"https://www.iana.org/","status":200,"bytes":4358},{"url":"https://www.iana.org/about","status":200,"bytes":6825},{"url":"https://www.iana.org/domains","status":200,"bytes":7776}]

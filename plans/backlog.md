@@ -3630,6 +3630,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Both fail on a loaded machine. The second has no known cause.
 
 ## Check native counts, citations and response headers against live providers
+- Review (plan 278 Task 15, 2026-12-28): `opencode-go` structured output ran live on `hy4-flash` (single-turn native JSON Schema passed; structured+tool loop failed provider-behavior with no tool_call chunks). The Anthropic `count_tokens`, web-search citation (both wires) and LiteLLM response-header legs were not run: D6 approved only `opencode-go`/`hy4-flash` for 0.17.0 and no LiteLLM proxy was running. Offline provider checks passed; carry these live legs forward.
 - Section: Further Actions
 - Priority: P1
 - Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
@@ -3730,6 +3731,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: By reading the code, a project manifest can turn the device on and drop the approval, which conflicts with `docs/host-security.md`. Not proven end to end. Older than plan 274.
 
 ## Check the plan 274 connectors against live accounts
+- Review (plan 278 Task 15, 2026-12-28): D6 named no Microsoft/Google/Confluence test accounts or recipients, so no live connector write ran; the untested paths are named in the work, rag and browser READMEs. Graph HTTP `mail.reply` was made fail-closed (createReply → PATCH approved recipients → read-back exact-set check → send) and pinned by `graph_reply_reaches_only_approved_recipients`; MCP resources/prompts ran against a real local stdio server, a local CONNECT proxy to IP `93.184.216.34:443` passed, and local Chromium remote CDP passed. Live Graph reply/guest-list, gws/m365 CLI, shared-drive member/folder permission, Confluence Cloud, hosted remote browser and an external enterprise proxy remain for owner-named accounts.
 - Section: Further Actions
 - Priority: P1
 - Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
@@ -4047,6 +4049,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Their text may be missing without a message.
 
 ## Test a hosted remote browser and a public crawl
+- Review (plan 278 Task 15, 2026-12-28): public `web_crawl` passed on `https://example.com/` and `https://www.iana.org/` (3 pages, robots.txt 200); hosted remote browser remains unrun because D6 named no vendor endpoint (local Chromium over CDP relay passed 4 tests).
 - Section: Further Actions
 - Priority: P2
 - Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md

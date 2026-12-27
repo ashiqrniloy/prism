@@ -401,3 +401,7 @@ const agent = await createAgent({
 ## License
 
 MIT
+
+## Live-account status (0.17.0)
+
+D6 approved no live Google Drive shared-drive or Confluence Cloud test accounts for 0.17.0. Member and folder-permission removal on a Google shared drive and Confluence Cloud sync are covered by the hermetic connector suites (`connector-recovery.test.ts`, `confluence-connector.test.ts`), not a live account; `google-drive-live.test.ts` skips without `PRISM_TEST_DRIVE_ACCESS_TOKEN`.

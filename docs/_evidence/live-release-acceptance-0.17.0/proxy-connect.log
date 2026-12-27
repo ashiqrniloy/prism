@@ -1,0 +1,15 @@
+bun test v1.4.5 (a7733435c)
+
+packages/tools/web/src/__tests__/egress-proxy.test.ts:
+(pass) egress.proxies on native fetches > tenant_proxy_is_selected_by_ownership [324.69ms]
+(pass) egress.proxies on native fetches > proxy_auth_never_appears_in_events_or_errors [25.05ms]
+(pass) egress.proxies on native fetches > an_unresolved_proxy_credential_fails_the_fetch_and_sends_nothing [14.22ms]
+(pass) egress.proxies on native fetches > a_literal_proxy_credential_is_refused_without_repeating_it [2.66ms]
+(pass) egress.proxies on native fetches > proxy_cannot_reach_a_denied_target [3.07ms]
+(pass) egress.proxies on native fetches > the_tool_context_itself_is_the_credential_caller [12.50ms]
+(pass) egress.proxies on native fetches > a_cached_page_of_one_tenant_does_not_answer_another [2.32ms]
+(pass) egress.proxies on native fetches > a_backend_that_bypasses_the_proxies_is_noted [30.53ms]
+
+ 8 pass
+ 0 fail
+Ran 8 tests across 1 file. [860.00ms]

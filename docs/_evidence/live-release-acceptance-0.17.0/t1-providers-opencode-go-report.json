@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-27T22:04:19.071Z",
+  "envFile": "/home/arn/.config/prism/live.env",
+  "strict": true,
+  "dryRun": false,
+  "filter": "providers/opencode-go",
+  "totals": {
+    "ran": 0,
+    "skipped": 0,
+    "failed": 1,
+    "planned": 0
+  },
+  "coverage": {
+    "ok": true,
+    "total": 102,
+    "covered": 98,
+    "pending": 4,
+    "mode": "baseline"
+  },
+  "results": [
+    {
+      "id": "providers/opencode-go",
+      "package": "@arnilo/prism-ai/opencode-go",
+      "status": "failed",
+      "reason": "exit 1",
+      "exitCode": 1,
+      "durationMs": 29206,
+      "command": "bun test --timeout=0 src/__tests__/live.test.ts",
+      "cwd": "packages/providers/opencode-go",
+      "models": [
+        {
+          "env": "PRISM_LIVE_OPENCODE_GO_CHAT_MODEL",
+          "value": "hy4-flash",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_OPENCODE_GO_MESSAGES_MODEL",
+          "value": "hy4-flash",
+          "wired": true
+        },
+        {
+          "env": "PRISM_LIVE_OPENCODE_GO_RESPONSES_MODEL",
+          "value": "hy4-flash",
+          "wired": true
+        }
+      ],
+      "outputTail": "bun test v1.4.5 (a7733435c)\n\nsrc/__tests__/live.test.ts:\n[opencode-go live] openai text usage: {\"inputTokens\":27,\"outputTokens\":90,\"totalTokens\":117,\"cacheReadTokens\":0,\"metadata\":{\"reasoningTokens\":81}}\n(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_text_generation_streams_and_leaks_no_secret [3137.51ms]\n[opencode-go live] openai tool-loop turn1 usage: {\"inputTokens\":215,\"outputTokens\":163,\"totalTokens\":378,\"cacheReadTokens\":0,\"cacheWriteTokens\":0,\"metadata\":{\"reasoningTokens\":147}}\n[opencode-go live] openai tool-loop turn2 usage: {\"inputTokens\":405,\"outputTokens\":134,\"totalTokens\":539,\"cacheReadTokens\":0,\"cacheWriteTokens\":0,\"metadata\":{\"reasoningTokens\":98}}\n(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_two_turn_tool_loop_with_thinking_replay [5984.20ms]\n[opencode-go live] openai structured output usage: {\"inputTokens\":31,\"outputTokens\":767,\"totalTokens\":798,\"cacheReadTokens\":0,\"cacheWriteTokens\":0,\"metadata\":{\"reasoningTokens\":757}}\n(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_structured_output [9013.17ms]\n578 |     assert.equal(\n579 |       result.status,\n580 |       \"completed\",\n581 |       `structured tool-loop run ended ${result.status}${result.error ? `: ${result.error.message}` : \"\"}`,\n582 |     );\n583 |     assert.ok(toolCalls > 0, \"structured tool-loop run executed no tool call\");\n                 ^\nAssertionError: structured tool-loop run executed no tool call\n generatedMessage: false,\n     actual: false,\n   expected: true,\n   operator: \"==\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:583:12)\n      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1096:19\n(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_structured_output_with_tool_calls [2540.53ms]\n(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_abort_signal_is_observed_before_first_request [1.16ms]\n(pass) @arnilo/prism-ai/opencode-go live tests > openai route > live_error_response_leaks_no_secret [1210.15ms]\n[opencode-go live] chat-route cache probe: turn1 {read:0, write:0} turn2 {read:0, write:0}\n734 |   const u2 = turn2Events.find((e) => e.type === \"usage\")?.usage;\n735 |   console.info(\n736 |     `[${options.provider.id} live] chat-route cache probe: turn1 {read:${u1?.cacheReadTokens ?? 0}, write:${u1?.cacheWriteTokens ?? 0}} ` +\n737 |       `turn2 {read:${u2?.cacheReadTokens ?? 0}, write:${u2?.cacheWriteTokens ?? 0}}`,\n738 |   );\n739 |   assert.ok((u2?.cacheReadTokens ?? 0) > 0, \"Warm chat-route replay reported no cached tokens\");\n               ^\nAssertionError: Warm chat-route replay reported no cached tokens\n generatedMessage: false,\n     actual: false,\n   expected: true,\n   operator: \"==\",\n       diff: \"simple\",\n       code: \"ERR_ASSERTION\"\n\n      at liveScenarioCacheProbe (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:739:10)\n      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1142:17\n(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_warm_prefix_cache_probe [7082.75ms]\n\n 5 pass\n 2 fail\nRan 7 tests across 1 file. [29.14s]\n"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+bun test v1.4.5 (a7733435c)
+
+src/__tests__/live.test.ts:
+578 |     assert.equal(
+579 |       result.status,
+580 |       "completed",
+581 |       `structured tool-loop run ended ${result.status}${result.error ? `: ${result.error.message}` : ""}`,
+582 |     );
+583 |     assert.ok(toolCalls > 0, "structured tool-loop run executed no tool call");
+                 ^
+AssertionError: structured tool-loop run executed no tool call
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at liveScenarioStructuredToolLoop (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:583:12)
+      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1096:19
+(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_structured_output_with_tool_calls [3925.67ms]
+[opencode-go live] chat-route cache probe: turn1 {read:0, write:0} turn2 {read:0, write:0}
+734 |   const u2 = turn2Events.find((e) => e.type === "usage")?.usage;
+735 |   console.info(
+736 |     `[${options.provider.id} live] chat-route cache probe: turn1 {read:${u1?.cacheReadTokens ?? 0}, write:${u1?.cacheWriteTokens ?? 0}} ` +
+737 |       `turn2 {read:${u2?.cacheReadTokens ?? 0}, write:${u2?.cacheWriteTokens ?? 0}}`,
+738 |   );
+739 |   assert.ok((u2?.cacheReadTokens ?? 0) > 0, "Warm chat-route replay reported no cached tokens");
+               ^
+AssertionError: Warm chat-route replay reported no cached tokens
+ generatedMessage: false,
+     actual: false,
+   expected: true,
+   operator: "==",
+       diff: "simple",
+       code: "ERR_ASSERTION"
+
+      at liveScenarioCacheProbe (/home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:739:10)
+      at /home/arn/Projects/prism-0.17.0/src/testing/provider-live-scenarios.ts:1142:17
+(fail) @arnilo/prism-ai/opencode-go live tests > openai route > live_warm_prefix_cache_probe [7532.99ms]
+
+ 0 pass
+ 5 filtered out
+ 2 fail
+Ran 2 tests across 1 file. [11.73s]

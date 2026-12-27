@@ -256,6 +256,8 @@ tool's schema and never a value; the result says `filled secret <name>`. Without
 - **Dispose** closes the package's contexts and the connection. The browser keeps running, and a vendor may bill it until
   its own timeout.
 
+**Live-account status (0.17.0).** The remote browser path was exercised against a locally launched Chromium reached over a relayed CDP endpoint with `PRISM_TEST_PLAYWRIGHT=1`; D6 named no hosted browser vendor endpoint, so no hosted remote service was tested.
+
 ## Cost, security, and failure behavior
 
 - Import is inert. Importing the package loads no `playwright-core`; only `setup` imports it, and

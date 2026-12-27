@@ -1,0 +1,33 @@
+bun test v1.4.5 (a7733435c)
+
+src/__tests__/live-provider-journey.test.ts:
+(pass) live_journey_skips_without_credentials [0.42ms]
+(pass) live_journey_budget_guard_trips [184.65ms]
+(pass) live_journey_scenarios_name_no_provider [1.44ms]
+(pass) live provider journey: opencode-go > live_journey_1_stream_contract [2948.41ms]
+(pass) live provider journey: opencode-go > live_journey_2_tool_loop [4003.15ms]
+(pass) live provider journey: opencode-go > live_journey_3_approval_suspend_resume_across_processes [6327.15ms]
+(pass) live provider journey: opencode-go > live_journey_4_gate_integrity [7582.56ms]
+(pass) live provider journey: opencode-go > live_journey_5_rewrite_regate [36961.12ms]
+(pass) live provider journey: opencode-go > live_journey_6_ownership_isolation [8862.26ms]
+(pass) live provider journey: opencode-go > live_journey_7_limits [7256.20ms]
+(pass) live provider journey: opencode-go > live_journey_8_compaction [30455.68ms]
+(pass) live provider journey: opencode-go > live_journey_9_remote_two_principals [4441.19ms]
+(pass) live provider journey: opencode-go > live_journey_10_abort [53040.32ms]
+[journey] opencode-go model=hy4-flash requests=31/36 inputTokens=21707/80000 catalogRequests=1
+[journey]   live_journey_1_stream_contract requests=1 inputTokens=543 ms=2942
+[journey]   live_journey_2_tool_loop thinking=replayed
+[journey]   live_journey_2_tool_loop requests=2 inputTokens=1183 ms=4003
+[journey]   live_journey_3_approval_suspend_resume_across_processes requests=2 inputTokens=1235 ms=6327
+[journey]   live_journey_4_gate_integrity requests=2 inputTokens=1242 ms=7582
+[journey]   live_journey_5_rewrite_regate requests=6 inputTokens=7949 ms=36961
+[journey]   live_journey_6_ownership_isolation requests=2 inputTokens=1114 ms=8863
+[journey]   live_journey_7_limits requests=3 inputTokens=1748 ms=7256
+[journey]   live_journey_8_compaction requests=9 inputTokens=4919 ms=30456
+[journey]   live_journey_9_remote_two_principals requests=2 inputTokens=1219 ms=4441
+[journey]   live_journey_10_abort requests=2 inputTokens=555 ms=53040
+
+ 13 pass
+ 0 fail
+ 127 expect() calls
+Ran 13 tests across 1 file. [164.03s]

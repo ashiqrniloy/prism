@@ -1,0 +1,116 @@
+bun test v1.4.5 (a7733435c)
+
+src/__tests__/codec-citations.test.ts:
+(pass) citations > messages_citations_delta_attaches_citations_to_text [69.27ms]
+(pass) citations > a_citation_arrives_as_its_own_delta_with_offsets_before_it [0.74ms]
+(pass) citations > citations_of_another_provider_or_a_document_are_not_replayed [13.90ms]
+(pass) citations > text_loses_its_citations_when_a_search_of_the_same_message_is_not_replayed [0.58ms]
+(pass) citations > spans_that_overlap_or_do_not_fit_are_dropped_and_blank_text_is_not_sent_alone [1.14ms]
+(pass) citations > a_citation_is_replayed_only_while_the_request_holds_its_search_result [0.75ms]
+(pass) citations > citations_are_removed_when_redaction_or_a_handler_changes_the_text [39.34ms]
+(pass) citations > citations_are_bounded_per_block_and_per_entry [11.75ms]
+(pass) citations > responses_annotations_become_citations_of_the_part_they_index [4.48ms]
+(pass) citations > text_without_citations_merges_to_the_same_block_as_before [0.08ms]
+
+src/__tests__/codec-refusal.test.ts:
+(pass) refusals > refusal_sets_stop_reason_refusal [3.46ms]
+(pass) refusals > a_refused_reply_runs_no_tool_even_after_a_complete_tool_use [9.01ms]
+(pass) refusals > whole_calls_from_any_provider_are_cleared_on_a_refusal [4.11ms]
+(pass) refusals > the_explanation_is_the_text_when_nothing_was_streamed [2.48ms]
+(pass) refusals > an_empty_refusal_appends_no_message_and_does_not_show_an_older_answer [16.78ms]
+(pass) refusals > responses_refusal_text_sets_the_stop_reason_although_the_status_is_completed [8.59ms]
+(pass) refusals > a_refusal_gets_no_structured_output_repair [9.01ms]
+
+src/__tests__/codec-server-tools.test.ts:
+(pass) vendor-run tools > messages_stream_decodes_the_call_and_its_result_without_tool_call_deltas [0.98ms]
+(pass) vendor-run tools > an_error_result_is_failed_and_an_unfinished_call_fails_the_stream [2.06ms]
+(pass) vendor-run tools > a_large_result_is_kept_up_to_the_raw_block_ceiling [74.04ms]
+(pass) vendor-run tools > server_tool_block_is_never_dispatched [8.41ms]
+(pass) vendor-run tools > server_tool_block_round_trips_to_the_same_provider [6.80ms]
+(pass) vendor-run tools > nested_pairs_keep_their_order_and_caller [8.39ms]
+(pass) vendor-run tools > other_codecs_drop_server_tool_blocks_with_a_note [0.82ms]
+(pass) vendor-run tools > a_pair_is_replayed_whole_or_not_at_all [0.56ms]
+(pass) vendor-run tools > raw_wire_data_and_the_readable_result_are_bounded [13.52ms]
+(pass) vendor-run tools > events_carry_the_block_without_wire_and_the_session_entry_keeps_it [4.52ms]
+(pass) vendor-run tools > secrets_in_a_server_tool_block_are_redacted [4.52ms]
+(pass) vendor-run tools > responses_items_decode_and_replay_in_content_order [9.06ms]
+(pass) vendor-run tools > extra_tools_are_added_after_the_agents_tools [0.75ms]
+(pass) vendor-run tools > no_cache_marker_lands_on_a_server_tool_block [1.44ms]
+(pass) vendor-run tools > transcripts_and_estimates_render_the_block_without_wire [4.27ms]
+
+packages/providers/anthropic/src/__tests__/count-tokens.test.ts:
+(pass) @arnilo/prism-ai/anthropic token count > posts_the_turn_body_to_count_tokens_with_the_turn_credentials [11.23ms]
+(pass) @arnilo/prism-ai/anthropic token count > sends_only_fields_the_endpoint_documents [1.88ms]
+(pass) @arnilo/prism-ai/anthropic token count > http_errors_reject_redacted_and_classified [3.54ms]
+(pass) @arnilo/prism-ai/anthropic token count > malformed_and_oversized_bodies_reject [15.24ms]
+(pass) @arnilo/prism-ai/anthropic token count > an_agent_in_native_mode_counts_and_then_sends_and_a_refused_count_still_sends [18.75ms]
+(pass) @arnilo/prism-ai/anthropic token count > a_turn_with_a_server_tool_is_estimated_when_the_endpoint_refuses_to_count_it [5.90ms]
+
+packages/providers/litellm/src/__tests__/http-errors.test.ts:
+(pass) package_error_messages_unchanged [2.05ms]
+
+packages/providers/litellm/src/__tests__/litellm.test.ts:
+(pass) LiteLLM Chat route > litellm_call_id_owned_and_minted [7.80ms]
+(pass) LiteLLM Chat route > litellm_headers_into_usage_metadata [1.06ms]
+(pass) LiteLLM Chat route > litellm_telemetry_without_fetch_wrapper [0.85ms]
+(pass) LiteLLM Chat route > litellm_http_error_carries_the_response_metadata [0.63ms]
+(pass) LiteLLM Chat route > litellm_api_base_reduced_to_origin_and_long_values_dropped [0.08ms]
+(pass) LiteLLM Chat route > litellm_concurrent_calls_keep_metadata_apart [0.89ms]
+(pass) LiteLLM Chat route > litellm_cost_from_header_or_catalog [2.90ms]
+(pass) LiteLLM Chat route > litellm_no_markers_by_default_and_prefix_stable [5.80ms]
+(pass) LiteLLM Chat route > litellm_cache_blocks_opt_in [2.37ms]
+(pass) LiteLLM Chat route > litellm_strips_unsupported_cache_params [1.14ms]
+(pass) LiteLLM Chat route > litellm_usage_cache_fields [0.25ms]
+(pass) LiteLLM Chat route > litellm_429_retry_after_is_honored [1.21ms]
+(pass) LiteLLM Chat route > litellm_error_mapping [4.69ms]
+(pass) LiteLLM Chat route > litellm_error_names_the_call_id [0.80ms]
+(pass) LiteLLM Chat route > litellm_mid_stream_error_surfaces [1.67ms]
+(pass) LiteLLM Chat route > litellm_overflow_classified_and_recovered [13.12ms]
+(pass) LiteLLM catalog > group_litellm_model_info_conservative [0.65ms]
+(pass) LiteLLM catalog > list_litellm_models_reads_model_info [1.29ms]
+(pass) LiteLLM catalog > list_litellm_models_falls_back_to_ids_only [0.72ms]
+(pass) LiteLLM catalog > litellm_missing_key_sends_no_authorization [1.84ms]
+
+packages/providers/litellm/src/__tests__/live-agent.test.ts:
+(skip) @arnilo/prism-ai/litellm live agent kernel smoke > live_agent_multi_turn_tool_session_and_telemetry
+
+packages/providers/litellm/src/__tests__/live.test.ts:
+(skip) @arnilo/prism-ai/litellm live (skipped: LITELLM_API_KEY is not set) > suite skipped without credentials
+
+packages/providers/litellm/src/__tests__/package.test.ts:
+(pass) LiteLLM package > litellm_passes_package_conformance [18.26ms]
+(pass) LiteLLM package > litellm_package_conformance_chat [95.57ms]
+(pass) LiteLLM package > litellm_default_refs_and_base [0.06ms]
+(pass) LiteLLM package > litellm_rejects_insecure_remote_base_url [8.89ms]
+(pass) LiteLLM package > litellm_missing_key_notes_and_registers [0.22ms]
+(pass) LiteLLM package > litellm_literal_api_key_fails_config_validation [0.53ms]
+(pass) LiteLLM package > litellm_secret_never_leaks [5.55ms]
+(pass) LiteLLM package > litellm_discovery_uses_the_configured_key [0.72ms]
+
+packages/providers/litellm/src/__tests__/spend-logs.test.ts:
+(pass) litellmSpendLogs > spend_logs_by_request_id normalizes a recorded row and drops foreign rows [3.87ms]
+(pass) litellmSpendLogs > spend_logs_date_range_for_many_ids pages a range and filters locally [1.87ms]
+(pass) litellmSpendLogs > spend_logs_date_range_for_many_ids stops at the page cap [14.25ms]
+(pass) litellmSpendLogs > spend_logs_waits_then_reports_missing polls until the row is flushed [102.14ms]
+(pass) litellmSpendLogs > spend_logs_waits_then_reports_missing gives up inside waitMs [0.62ms]
+(pass) litellmSpendLogs > spend_logs_drops_content_fields [0.66ms]
+(pass) litellmSpendLogs > spend_logs_bounded_body throws the bounded-read error [14.32ms]
+(pass) litellmSpendLogs > spend_logs_secret_never_leaks on an auth refusal [2.66ms]
+(pass) litellmSpendLogs > spend_logs_reports_a_server_refusal_with_the_body [5.47ms]
+(pass) litellmSpendLogs > spend_logs_without_ids_reads_a_range [0.76ms]
+(pass) litellmSpendLogs > spend_logs_keeps_polling_a_large_id_set [105.31ms]
+(pass) litellmSpendLogs > spend_logs_refuses_an_unparseable_date_window [0.38ms]
+(pass) litellmSpendLogs > spend_logs_refuses_a_plain_text_key_off_loopback [0.12ms]
+(pass) litellmSpendLogs > spend_logs_refuses_a_missing_key [0.12ms]
+(pass) normalizeSpendRow > prefers the minted call id and strips the cache-hit suffix [0.27ms]
+(pass) normalizeSpendRow > returns undefined when the row names no call and drops unknown fields [0.11ms]
+(pass) normalizeSpendRow > keeps a zero cost as zero [0.04ms]
+
+2 tests skipped:
+(skip) @arnilo/prism-ai/litellm live agent kernel smoke > live_agent_multi_turn_tool_session_and_telemetry
+(skip) @arnilo/prism-ai/litellm live (skipped: LITELLM_API_KEY is not set) > suite skipped without credentials
+
+ 84 pass
+ 2 skip
+ 0 fail
+Ran 86 tests across 10 files. [1054.00ms]

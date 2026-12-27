@@ -1,5 +1,6 @@
 import { type JsonObject, type MediaHostnameResolver, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { ignore } from "@arnilo/prism/util";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
 import { asRecord, optInteger, optString, pathSegment, reqString } from "./args.js";
@@ -129,13 +130,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             signal,
           });
         case "mail.reply":
-          return request({
-            url: graphUrl(`${messagePath(args, "messageId")}/reply`),
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ message: graphMessage(args) }),
-            signal,
-          });
+          return replyDraft(request, args, signal);
         case "calendar.list":
           return list(calendarListUrl(args, limits.maxItemsPerPage));
         case "calendar.add":
@@ -402,6 +397,68 @@ function graphPageToken(link: string, requestUrl: URL): string | undefined {
   if (skipToken) return `t:${skipToken}`;
   const skip = next.searchParams.get("$skip");
   return skip && /^[0-9]{1,9}$/.test(skip) ? `n:${skip}` : undefined;
+}
+
+/**
+ * Reply through a draft rather than `/reply`: createReply's default recipient can include the original sender,
+ * and `/reply` may add `message.toRecipients` to that default. PATCH replaces the draft's To/Cc/Bcc with the approved
+ * target, GET reads it back, and only a draft whose recipients are exactly the approved set is sent.
+ */
+async function replyDraft(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
+  const path = messagePath(args, "messageId");
+  const draft = asRecord(await request({ url: graphUrl(`${path}/createReply`), method: "POST", signal }));
+  const draftId = typeof draft?.id === "string" && draft.id.length > 0 ? draft.id : undefined;
+  if (!draftId) throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Graph did not return a reply draft id");
+  const draftPath = `${userPath(args)}/messages/${pathSegment(draftId)}`;
+  const message = graphMessage(args);
+  const expected = recipientAddresses(message.toRecipients);
+  try {
+    await request({
+      url: graphUrl(draftPath),
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(message),
+      signal,
+    });
+    const check = graphUrl(draftPath);
+    check.searchParams.set("$select", "id,toRecipients,ccRecipients,bccRecipients");
+    const readBack = asRecord(await request({ url: check, signal }));
+    assertReplyRecipients(readBack, expected);
+  } catch (error) {
+    await request({ url: graphUrl(draftPath), method: "DELETE", signal }).catch(ignore("deleting a refused reply draft is best effort"));
+    throw error;
+  }
+  return request({ url: graphUrl(`${draftPath}/send`), method: "POST", signal });
+}
+
+function recipientAddresses(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const address = asRecord(asRecord(entry)?.emailAddress)?.address;
+    return typeof address === "string" && address.length > 0 ? [address.toLowerCase()] : [];
+  });
+}
+
+function assertReplyRecipients(draft: Record<string, unknown> | undefined, expected: readonly string[]): void {
+  if (!draft) throw new WorkToolError("ERR_PRISM_WORK_POLICY", "The reply draft recipients could not be verified");
+  const want = new Set(expected);
+  if (want.size === 0) throw new WorkToolError("ERR_PRISM_WORK_POLICY", "The reply draft has no approved recipients");
+  const actual = new Set<string>();
+  for (const field of ["toRecipients", "ccRecipients", "bccRecipients"] as const) {
+    const list = draft[field];
+    if (list === undefined && field !== "toRecipients") continue;
+    if (!Array.isArray(list)) throw new WorkToolError("ERR_PRISM_WORK_POLICY", "The reply draft recipients could not be verified");
+    for (const entry of list) {
+      const address = asRecord(asRecord(entry)?.emailAddress)?.address;
+      if (typeof address !== "string" || address.length === 0) {
+        throw new WorkToolError("ERR_PRISM_WORK_POLICY", "The reply draft recipients could not be verified");
+      }
+      actual.add(address.toLowerCase());
+    }
+  }
+  if (actual.size !== want.size || [...actual].some((address) => !want.has(address))) {
+    throw new WorkToolError("ERR_PRISM_WORK_POLICY", "The reply draft has recipients outside the approved set");
+  }
 }
 
 function graphMessage(args: JsonObject): Record<string, unknown> {
