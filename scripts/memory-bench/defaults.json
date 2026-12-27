@@ -19,7 +19,7 @@
       "rehearsal": {
         "thinkingLevel": "low",
         "outputTokens": 16384,
-        "enabled": true,
+        "enabled": false,
         "triggerTokens": 80000,
         "targetRatio": 0.2,
         "disposeTimeoutMs": 20000,

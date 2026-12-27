@@ -2921,10 +2921,11 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: A secret stored via `askSecret` with no `credentials` package is masked in package prompts but not in the kernel ask confirm, events or the store (plan 256 Task 5).
 
 ## Preset golden depends on the environment
+- Status: done — plan 278 Task 10 (2026-12-27).
 - Section: Further Actions
 - Priority: P2
 - Source: plans/260.1-Release-0.16.0.md
-- What: Make `packages/memory/system/src/ltm/__tests__/removal-byte-identical.test.ts` deterministic: normalize the project slug and `id8` inside the fixture, and find the remaining environment input that changes the `context`/`request` hashes for later turns.
+- What: `packages/memory/system/src/ltm/__tests__/removal-byte-identical.test.ts` normalizes the project resource id and standing-rules label, and derives directory/rules block token metadata from the normalized content before hashing; `goldens_do_not_depend_on_the_clone` replays under another remote name and directory. The golden was re-pinned once and the evidence records updated.
 - Why: two independent symptoms. A clone whose `origin` is a local path resolves `prism-0-16-0--<id8>` instead of `prism--<id8>` and three preset hashes mismatch (Task 8). And `main`'s verify run 49564020285 failed the same three tests at 14:39Z and again on rerun at 14:48Z on a docs-only commit (`f2e46601`), while the identical code plus docs passed in runs 49545494946 / 49550497290 / 49554765787 and passes 8/8 locally, including a fresh clone with the published `origin` and a clean `bun ci` (Task 10). Publication was unaffected because the tag runs were green.
 
 ## Decide the fate of the retired era gates

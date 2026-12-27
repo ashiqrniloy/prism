@@ -4,7 +4,7 @@
 
 - Release the finished Phase 21 Parts I–O, Phase 22 Parts A–J and memory-track work, which sits uncommitted on `wip/0.17.0`, as **0.17.0** on top of the published 0.16.1.
 - Fix the defects the 2026-12-25 readiness evaluation found: a tree that does not build, two paths by which a repository can take authority it should not have, vulnerable `domutils` copies, and two behavior defects (evals, sandbox search).
-- Take the settled configuration for long-term memory (LTM), Rehearsal and Sleep from plan 223, and re-pin the memory goldens on purpose.
+- Keep STM as the only memory system in force by default (plan 223 Tasks 1–5 deferred), and re-pin the normalized memory goldens on purpose.
 - Get every release gate green on one commit, prove the release live, and publish it with the owner's approval at each outward step.
 
 ## Expected Outcome
@@ -14,7 +14,7 @@
 - A project manifest cannot turn on the desktop device or drop its approval. A repository's `bunfig.toml` or `.env` cannot act before the `prism` command reads its package policy.
 - A host on 0.16.1 can upgrade with `docs/migration.md` alone. SQLite and Postgres stores written by 0.16.1 open and keep every entry.
 
-This is a **release plan**, not a roadmap phase, like plans 240, 252, 260.1 and 260.2. It adds no hook, slot, primitive or `PackageAPI` member, so it has no phase review. **Task 1 is the release review** (read-only), because the API level, the peer ranges and the security defaults are contracts for hosts and package authors. It assumes plan 223 finishes and supplies the memory configuration; Task 10 is the only task that waits for it. Owner gates: the decisions in Task 1, the checkpoint inventory (Task 2), paid live runs and test accounts (Task 15), and every push, tag and `npm-publish` approval (Tasks 16–17). This plan alone authorizes none of them.
+This is a **release plan**, not a roadmap phase, like plans 240, 252, 260.1 and 260.2. It adds no hook, slot, primitive or `PackageAPI` member, so it has no phase review. **Task 1 is the release review** (read-only), because the API level, the peer ranges and the security defaults are contracts for hosts and package authors. It assumes plan 223 finishes and supplies the memory configuration; Task 10 was the only task that waited for it, and the owner deferred plan 223 Tasks 1–5 so 0.17.0 ships the STM-only defaults (Task 10 note). Owner gates: the decisions in Task 1, the checkpoint inventory (Task 2), paid live runs and test accounts (Task 15), and every push, tag and `npm-publish` approval (Tasks 16–17). This plan alone authorizes none of them.
 
 **The tree starts red.** The "typecheck and suites green after every task" rule therefore holds from Task 3 on for typecheck, and from Task 14 on for the whole suite. In between, a task may leave a failure red only if the Task 1 ledger already lists it and names the task that owns it. No task may add a new one.
 
@@ -559,44 +559,54 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
     - **Checks.** `bun run typecheck` exit 0; `biome lint` on 11 changed TS files exit 0; full `ag-ui` 142 pass, `driver-process` 154 pass, `mcp-server` 104 pass; kernel loop/hooks/driver-kit/approvals 358 pass; tool argument validation + agents 102 pass. No known failure-ledger failures appeared.
     - **Finding (not changed):** `observe({ kind: "tool.started" })` still replaces non-object `call.args` with `{}`. That record is misleading — the `tool.started` event says the vendor called the tool with `{}` even if it sent a string or array. It is a report, not an approval, so it does not allow anything; recording the real input would need an event/type change, so left alone as instructed. No other same prototype-write/lookup bug was found in `packages/hosts/ag-ui/src`; other dynamic-key reads there use fixed key sets or own-property checks.
 
-- [ ] Task 10: Land the memory results and re-pin the goldens
+- [x] Task 10: Land the memory results and re-pin the goldens
   - Acceptance Criteria:
     - Functional:
-      - Plan 223 has finished, or the owner names which of its open tasks (0.6–5) stay out of 0.17.0. The settled LTM, Rehearsal and Sleep configuration is on `wip/0.17.0`.
-      - `wip/0.17.0` is merged into `release/0.17.0` once more. The merged defaults equal the ones plan 223 records, field by field.
-      - The four memory golden tests pass: `removal_leaves_preset_provider_requests_and_tool_schemas_byte_identical`, `ltm_presets_provider_requests_byte_identical_to_210_slimmed_product`, `presets_byte_identical_after_removal`, `rules_block_renders_in_the_prefix_after_the_directory_and_stays_stable`. They fail on `main` too, so each cause is found first. A golden is re-pinned only when its difference is an intended change, and the diff goes into the note.
-      - The goldens no longer depend on the clone's git remote name or directory (plan 260.1 Task 8 found that they did).
-      - `Compatibility` in the memory README says which settings are stable and which stay experimental, as plan 223 Task 4 decides.
+      - **Owner decision (2026-12-27):** plan 223's memory experimentation is not complete. Plan 223 Tasks 1, 1.1, 2, 3, 4 and 5 stay out of 0.17.0; Task 0.6 is done. STM remains the only memory system in force by default; `ltm`, Rehearsal and Sleep stay off by default and experimental until settled.
+      - `wip/0.17.0` is merged into `release/0.17.0` once more. The merged defaults equal the checked-in table field by field: components `{ stm: true, rehearsal: false, ltm: false, sleep: false }`, session `enabled: false`, and no LTM store, Rehearsal worker or Sleep schedule unless configured.
+      - The four memory golden tests pass: `removal_leaves_preset_provider_requests_and_tool_schemas_byte_identical`, `ltm_presets_provider_requests_byte_identical_to_210_slimmed_product`, `presets_byte_identical_after_removal`, `rules_block_renders_in_the_prefix_after_the_directory_and_stays_stable`. A golden is re-pinned only when its difference is an intended change, and the diff goes into the note.
+      - The goldens no longer depend on the clone's git remote name or directory (plan 260.1 Task 8 found that they did). `goldens_do_not_depend_on_the_clone` replays under another remote and directory and compares the result with the committed golden.
+      - `Compatibility` in the memory README says which settings are stable and which stay experimental: the session tier stays stable, and `rehearsal`, `scope`, `ltm` and `sleep` stay experimental because plan 223 Task 4 is deferred.
     - Performance: The note states what each default costs per session: extra model calls, tokens, and Sleep's schedule. Defaults that add calls are documented with how to turn them off.
     - Code Quality: One source of truth for the defaults. No second copy in the reference host or the templates.
     - Security: Evidence holds counts, ids and hashes only. No held-out text and no key is committed.
   - Approach:
     - Documentation Reviewed:
-      - Plan 223 Tasks 0.6–5; `packages/memory/system/README.md`
-      - `packages/memory/system/src/ltm/__tests__/{removal-byte-identical,package}.test.ts`
+      - Plan 223 Tasks 0.6–5; plan 223.1; `packages/memory/system/README.md`; `docs/migration.md`
+      - `packages/memory/system/src/ltm/__tests__/{removal-byte-identical,package}.test.ts`; `scripts/memory-bench/{defaults.json,preservation.mjs,feature-ledger.mjs}`
     - Options Considered:
       - Regenerate all four goldens at once — rejected: it could hide a real change in what is sent to the model.
-      - Release without waiting for plan 223 — rejected for now: the owner's assumption is that it finishes. If it does not, the owner decides here.
+      - Release without waiting for plan 223 — rejected until the owner's 2026-12-27 decision: the order is now keep the shipped STM-only defaults and defer plan 223 Tasks 1–5.
+      - Edit the golden hashes to this clone's project id — rejected: it would keep the remote and directory sensitivity.
     - Chosen Approach:
-      - Explain each difference, fix the clone-dependent parts, then re-pin.
+      - Merge `wip/0.17.0`, keep the shipped STM-only defaults and pin them in a checked-in table, normalize the project identity and derived token metadata in the preset replay, then re-pin only the normalized hashes and update the evidence records.
     - API Notes and Examples:
       ```bash
       cd packages/memory && timeout 900s bun test system/src/ltm/__tests__/removal-byte-identical.test.ts system/src/ltm/__tests__/package.test.ts
       ```
     - Files to Create/Edit:
-      - The files plan 223 changes; the two test files and their fixtures
-      - `packages/memory/system/README.md`, `packages/memory/CHANGELOG.md`; the reference host's memory config, if a default it sets changes
+      - `packages/memory/system/src/session/config.ts`; `packages/memory/system/src/session/__tests__/{release-defaults,memory-system}.test.ts`
+      - `packages/memory/system/src/ltm/__tests__/{removal-byte-identical,package}.test.ts` and `fixtures/removal-byte-identical.json`
+      - `scripts/memory-bench/defaults.json`; `docs/_evidence/memory-bench/210/{slimmed/record.json,feature-ledger.json}`; `docs/_evidence/memory-bench/216/preservation.json`
+      - `packages/memory/system/README.md`, `packages/memory/CHANGELOG.md`, `CHANGELOG.md`, `docs/migration.md`, `plans/223-…md`, `plans/backlog.md`
     - References:
-      - Plan 223; plan 260.1 Task 8 note; the red `main` release run of 2026-12-21
+      - Plan 223; plan 223.1; plan 260.1 Task 8 note; the red `main` release run of 2026-12-21
   - Test Cases to Write:
     - `memory_defaults_match_plan_223`: the resolved default config equals a checked-in table. Fails if a merge loses a setting.
-    - `goldens_do_not_depend_on_the_clone`: the same result with a different remote name and directory. Fails with today's fixtures.
+    - `goldens_do_not_depend_on_the_clone`: the same result with a different remote name and directory. Failed with the pre-Task-10 fixtures.
   - Documentation/Wiki Assessment:
-    - Public API or behavior impacted: yes — memory defaults
+    - Public API or behavior impacted: yes — `resolveMemorySystemConfig()` default `rehearsal.enabled` value; package component defaults unchanged
     - Docs pages to create/edit:
       - `packages/memory/system/README.md`: defaults, costs, stability; `docs/migration.md`
     - `docs/index.md` update: only if the page's scope sentence changes
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-27):
+    - **Owner decision and merge.** Plan 223 is not finished. Per the owner (2026-12-27), plan 223 Tasks 1, 1.1, 2, 3, 4 and 5 stay out of 0.17.0; Task 0.6 is done. STM stays the only memory system in force by default, and LTM, Rehearsal and Sleep stay off by default and experimental. `wip/0.17.0` at `85e4cead` is merged into `release/0.17.0` at `fa418740` with no conflicts; it carries plan 223 Task 0.6 and 223.1 (Sleep `pack`, SQLite erase/schema v8), the STM closing rule, compaction fixes and the memory-bench harness/evidence.
+    - **Defaults.** `resolveMemorySystemConfig({})` now reports `rehearsal.enabled: false` (it previously defaulted the direct-call worker config to true; the package always passes its resolved components, so runtime behavior is unchanged). `memory_defaults_match_plan_223` pins components `{ stm: true, rehearsal: false, ltm: false, sleep: false }`, `enabled: false`, and the resolved session defaults field by field. `scripts/memory-bench/defaults.json` records the same `observational.rehearsal.enabled: false`; `docs/_evidence/memory-bench/210/feature-ledger.json` and the memory-bench fixtures were regenerated with their own scripts. The reference host still passes `enabled: true` with no LTM, and `rehearsal: false` when its optional `memory` setting adds LTM; the templates hold no copy of the defaults. Red proof: `memory_defaults_match_plan_223` failed on the old code with `enabled: true` versus `false`.
+    - **Golden tests and re-pin.** The four existing golden tests passed at the merge; provider requests do not change with wip's session-tier changes because the preset replay runs with the session tiers off. `goldens_do_not_depend_on_the_clone` failed red before the fix: replay under a `prism-clone-renamed` directory with remote `github.com/Other/prism-renamed` changed every context, message and request hash. `normalize` now replaces `projects/<slug>--<id8>` with `projects/<project>`, `(project <slug>)` with `(project <project>)`, and derives `fabric-directory` / `fabric-rules` block `metadata.tokens` from the normalized content (`ceil(length / 4)`, the same formula the blocks use). The golden was re-pinned once (`c440b7b4…` → `cd5bfcc1…`): all 12 `context`, `messages` and `request` hashes changed in both presets because the normalized byte length and derived token metadata changed; all 12 `tools` hashes are unchanged. Context digest `5aec1a4e…` → `eb7bed98…`. No provider-visible bytes changed. Evidence updated: `210/slimmed/record.json` `byteIdenticalTest` sha plus a plan 278 Task 10 repin entry; `216/preservation.json` golden sha/repin lists plus reseal (`b43ae349…` → `17a4936e…`).
+    - **Performance (default cost).** With `memorySystem()` and no config, `enabled` is `false`: zero model calls, tokens, store writes or branch reads until a host sets `enabled: true` or a session runs `memory:session`; no LTM store, Rehearsal worker or Sleep schedule exists. The reference host sets `enabled: true` and runs STM only: plan 218.5 measured about 34 worker calls and 1.9M total tokens per session on 36 sessions of 8–14 tasks at a 32K window; plan 223 Task 0.6 adds the 139-character closing line to each STM request (about 35 tokens) and one follow-up call after a reply with a single call (a single-event batch takes two calls). Turn STM off with `enabled: false` or by omitting the package. `ltm` is off without config and its lexical retrieval makes no model or embedding call; passive injection, the exchange archive, procedures and triggers are off by default; set `rehearsal: false` to keep Rehearsal off when `ltm` is configured. Rehearsal is off by default (no pass); opted in, it runs one worker loop at an episode end, on dispose and at the 80,000-token backstop (`policy: "lowest-relevance"` makes zero calls). Sleep is off by default and has no timer: it runs only when a host calls `memory:sleep` or `memory.system.sleep()`, with default caps 40 model calls and 600,000 ms; leave `sleep` out or false (or exclude jobs with `sleep.jobs`) to keep it off.
+    - **Checks.** `bun run typecheck` exit 0; `biome lint` on the 4 changed TS files exit 0; `packages/memory` full `bun run test` 1204 pass, 35 skipped (Postgres integration), 0 fail, including all four memory goldens and `goldens_do_not_depend_on_the_clone`; memory-bench `calibrate`, `preservation`, `audit/readiness` and `feature-ledger` suites 34 pass; host memory tests 20 pass (one initial combined run timed out at 5 s under load, passed alone and in its file rerun); `src/__tests__/docs.test.ts` 75 pass alone (one concurrent run timed out at 60 s under load); `host-builder-index --check` fresh.
+    - **Documentation and records.** `packages/memory/system/README.md` now states the 0.17.0 STM-only default, the default cost and how to turn features off, and the Compatibility status (session tier stable; `rehearsal`, `scope`, `ltm`, `sleep` experimental, plan 223 Task 4 deferred). Added the defaults note to `docs/migration.md`, root and memory changelogs, closed the backlog's preset-golden entry, and amended plan 223 to record Tasks 1–5 deferred out of 0.17.0.
 
 - [ ] Task 11: Set the versions and the API level
   - Acceptance Criteria:

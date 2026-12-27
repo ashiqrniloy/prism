@@ -267,7 +267,7 @@
   ],
   "byteIdenticalTest": {
     "file": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "c440b7b41daea95076bdc6ede0125358163f6d4f2b2e24443aa3054c6e0bc80b",
+    "sha256": "cd5bfcc1fd15ddb2389313424d4c137cf7d2a184cdbe00ae8256bd199a0f2edd",
     "repinned": [
       {
         "by": "plan 216 Task 3 (2026-11-08)",
@@ -338,6 +338,11 @@
         "by": "plan 223 Task 0.6 (2026-12-25)",
         "previousSha256": "602d3eba1cd6e42f9e0d7e4a73c3c38129bfd5860926ae3fbd8efa59a6ff0154",
         "reason": "recalled memory stays right after the user's request (plan 223 Task 0.6, ltm/context.ts `withTail`): it was re-added as the last message on every model call, after the newest tool result, and models took it for a new start. In the requests that follow a tool call in the third session (8 to 12 of 12 per preset) the `Semantic memory` system message moves from last to directly after the user message; each request holds the same messages otherwise, checked message by message, and with the previous context.ts the previous golden still matches. Message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged (digest `5aec1a4e…`)"
+      },
+      {
+        "by": "plan 278 Task 10 (2026-12-27)",
+        "previousSha256": "c440b7b41daea95076bdc6ede0125358163f6d4f2b2e24443aa3054c6e0bc80b",
+        "reason": "the replay normalizes the project resource id (`projects/<slug>--<id8>`) and the Standing rules project label before hashing, and derives the directory/rules block metadata tokens from the normalized content, so the golden no longer depends on the clone's git remote name or directory; the provider requests are unchanged (tool-schema hashes identical; all 12 context, messages and request hashes changed because the test's normalized byte length and token metadata changed)"
       }
     ]
   },

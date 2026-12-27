@@ -230,7 +230,7 @@
   },
   "golden": {
     "file": "packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "c440b7b41daea95076bdc6ede0125358163f6d4f2b2e24443aa3054c6e0bc80b",
+    "sha256": "cd5bfcc1fd15ddb2389313424d4c137cf7d2a184cdbe00ae8256bd199a0f2edd",
     "baseFile": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
     "baseSha256": "6ee12dbd48ebe5c14b5c7a5d420d53109aa965e4e91cfac869177f39c316456b",
     "repinned": [
@@ -247,7 +247,8 @@
       "plan 220 Task 2 (2026-12-06)",
       "plan 220.1 Task 12 (2026-12-11)",
       "plan 221 Task 7 follow-up (2026-12-19)",
-      "plan 223 Task 0.6 (2026-12-25)"
+      "plan 223 Task 0.6 (2026-12-25)",
+      "plan 278 Task 10 (2026-12-27)"
     ],
     "repinnedAfter216": [
       {
@@ -304,6 +305,11 @@
         "by": "plan 223 Task 0.6 (2026-12-25)",
         "previousSha256": "602d3eba1cd6e42f9e0d7e4a73c3c38129bfd5860926ae3fbd8efa59a6ff0154",
         "reason": "recalled memory stays right after the user's request (plan 223 Task 0.6, ltm/context.ts `withTail`): it was re-added as the last message on every model call, after the newest tool result, and models took it for a new start. In the requests that follow a tool call in the third session (8 to 12 of 12 per preset) the `Semantic memory` system message moves from last to directly after the user message; each request holds the same messages otherwise, checked message by message, and with the previous context.ts the previous golden still matches. Message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged (digest `5aec1a4e…`)"
+      },
+      {
+        "by": "plan 278 Task 10 (2026-12-27)",
+        "previousSha256": "c440b7b41daea95076bdc6ede0125358163f6d4f2b2e24443aa3054c6e0bc80b",
+        "reason": "the replay normalizes the project resource id (`projects/<slug>--<id8>`) and the Standing rules project label before hashing, and derives the directory/rules block metadata tokens from the normalized content, so the golden no longer depends on the clone's git remote name or directory; the provider requests are unchanged (tool-schema hashes identical; all 12 context, messages and request hashes changed because the test's normalized byte length and token metadata changed)"
       }
     ]
   },
@@ -325,5 +331,5 @@
     "errorRows": []
   },
   "verdict": "preserved: every difference is attributed",
-  "sha256": "b43ae34989631e0ff0a1aeddce87eca2129c467ed3a1a68bd525a99bed378c4f"
+  "sha256": "17a4936eb16108d02cc2973518ac626195c7a02cb83c781188db354a7789fdb4"
 }

@@ -7,7 +7,7 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,13 +24,17 @@ afterEach(async () => {
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /**
- * Keep every provider-visible field and nothing the harness stamps per run: the temp root, calendar dates, UUIDs, and the random note ids
- * (12 hex digits, and their 8-digit file-name prefixes), which are renumbered by first appearance, and the directory's file order.
+ * Keep every provider-visible field and nothing the harness stamps per run: the temp root, the project identity from
+ * the clone's git remote or directory (`projects/<slug>--<id8>` and the standing-rules label), calendar dates, UUIDs,
+ * and the random note ids (12 hex digits, and their 8-digit file-name prefixes), which are renumbered by first
+ * appearance, and the directory's file order.
  */
 function normalize(value: unknown, root: string): string {
   const text = JSON.stringify(value)
     .split(root)
     .join("<root>")
+    .replace(/projects\/[a-z0-9-]+--[0-9a-f]{8}/g, "projects/<project>")
+    .replace(/\(project [a-z0-9-]+\)/g, "(project <project>)")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<uuid>")
     .replace(/\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?/g, "<date>")
     // The directory block lists files in filesystem order, which ties on equal mtimes; compare it as a set.
@@ -38,9 +42,48 @@ function normalize(value: unknown, root: string): string {
   const ids = new Map<string, number>();
   for (const [id] of text.matchAll(/(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])/g)) if (!ids.has(id)) ids.set(id, ids.size);
   const slug = (short: string) => [...ids].find(([id]) => id.startsWith(short))?.[1];
-  return text
+  const normalized = text
     .replace(/(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])/g, (id) => `<id${ids.get(id)}>`)
     .replace(/(?<=--)[0-9a-f]{8}(?=\.md)/g, (short) => `<id${slug(short) ?? "?"}>`);
+  // The directory and rules blocks report `tokens = ceil(content.length / 4)`; the project placeholder changes the
+  // content length, so derive their metadata from the normalized content too (the provider sees the content only).
+  const parsed = JSON.parse(normalized);
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    const record = node as Record<string, unknown>;
+    const metadata = record.metadata;
+    const meta =
+      metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)
+        ? (metadata as Record<string, unknown>)
+        : undefined;
+    if (
+      (meta?.source === "fabric-directory" || meta?.source === "fabric-rules") &&
+      typeof meta.tokens === "number"
+    ) {
+      let contentLength: number | undefined;
+      if (typeof record.content === "string") contentLength = record.content.length;
+      else if (Array.isArray(record.content)) {
+        const title = meta.source === "fabric-directory" ? "Long-term memory" : "Standing rules";
+        const part = record.content.find(
+          (item): item is { type: string; text: string } =>
+            item !== null &&
+            typeof item === "object" &&
+            (item as { type?: unknown }).type === "text" &&
+            typeof (item as { text?: unknown }).text === "string",
+        );
+        if (part !== undefined)
+          contentLength = part.text.startsWith(`${title}:\n`) ? part.text.length - title.length - 2 : part.text.length;
+      }
+      if (contentLength !== undefined) meta.tokens = Math.ceil(contentLength / 4);
+    }
+    for (const item of Object.values(record)) visit(item);
+  };
+  visit(parsed);
+  return JSON.stringify(parsed);
 }
 
 async function replay(
@@ -154,8 +197,31 @@ describe("working memory, the episode view and episode merge left long-term memo
     const context = createHash("sha256")
       .update(JSON.stringify({ conversational: actual.conversational.context, coding: actual.coding.context }))
       .digest("hex");
-    assert.equal(context, "5aec1a4e51c619e348a3cbd57db75c9de158158bbfed847ebead316467a6458f", "context blocks changed");
+    assert.equal(context, "eb7bed9866bac3d88861aed22b8cceed650a391f44b8d7ddc20abdf5b358e1a7", "context blocks changed");
     const golden = JSON.parse(await readFile(GOLDEN, "utf8"));
     assert.deepEqual(actual, golden, "provider requests changed after the plan 216 Task 7 re-pin");
+  });
+});
+
+describe("the preset golden is independent of the clone (plan 278 Task 10)", () => {
+  it("goldens_do_not_depend_on_the_clone", async () => {
+    const base = await mkdtemp(join(tmpdir(), "prism-removal-clone-"));
+    dirs.push(base);
+    const clone = join(base, "prism-clone-renamed");
+    await mkdir(join(clone, ".git"), { recursive: true });
+    await writeFile(join(clone, ".git", "HEAD"), "ref: refs/heads/main\n");
+    await writeFile(
+      join(clone, ".git", "config"),
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/Other/prism-renamed.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+    );
+    const previous = process.cwd();
+    try {
+      process.chdir(clone);
+      const actual = { conversational: await replay("conversational"), coding: await replay("coding") };
+      const golden = JSON.parse(await readFile(GOLDEN, "utf8"));
+      assert.deepEqual(actual, golden, "the golden differs in a clone with another remote and directory");
+    } finally {
+      process.chdir(previous);
+    }
   });
 });

@@ -93,7 +93,7 @@ function flushHarness(
 ) {
   const data: JsonValue[] = [];
   const session = { id: "s", entries: async () => entries } as unknown as SessionContext;
-  const resolved = resolveMemorySystemConfig({ stm: { triggerTokens: 1, verbatimUserChars: 0 }, ...config });
+  const resolved = resolveMemorySystemConfig({ stm: { triggerTokens: 1, verbatimUserChars: 0 }, ...config }, { rehearsal: true });
   const flush = createObservationalFlush({
     log: fakeLog(data),
     config: resolved,

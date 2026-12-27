@@ -18,6 +18,8 @@
 
 > **Amended 2026-12-26 (owner, Sleep's goal; [plan 223.1](223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md)):** Sleep is to consolidate and shrink the store with recall held, not to raise accuracy. Plan 223.1 runs after Task 0.6 and **before Task 1's freeze**. Task 1 then reads the amended Z3 row (and Z5) from it. If its offline gate says no-go, Task 1 proceeds on today's Sleep. **Result (2026-12-26): done.** Sleep now ends with `pack`, which stores notes in fewer bytes and deletes nothing. Z3 is amended and Z5 added (criteria amendment 37). Task 1's freeze is no longer blocked by 223.1.
 
+> **Deferred out of 0.17.0 (owner, 2026-12-27; plan 278 Task 10):** the memory experimentation is not complete. Tasks 1, 1.1, 2, 3, 4 and 5 stay open for a later release; Task 0.6 is done and plan 223.1 has landed on `wip/0.17.0`. 0.17.0 keeps STM as the only memory system in force by default and leaves `ltm`, Rehearsal and Sleep off by default and experimental. The defaults, golden normalization and golden re-pin are recorded in plan 278 Task 10.
+
 ## Objectives
 
 - Accept the rebuilt memory system and the wiki **once**, on held-out partitions, and set what ships from the verdicts. This is the work plan 210 Tasks 8 (the freeze), 9, 10 and 11 carried until 2026-11-08, re-pointed at the final product.

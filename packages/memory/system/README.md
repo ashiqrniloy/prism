@@ -55,6 +55,11 @@ Each component is an object (on, with its fields) or `false` (off). Omitted (or 
 | `ltm` | off | — |
 | `sleep` | off | `ltm` |
 
+**0.17.0 default: STM only.** `stm` is the only memory system in force by default; `ltm`, `rehearsal` and `sleep`
+stay off unless configured and remain experimental while the memory-model acceptance (plan 223) is deferred. With no
+`ltm` configured there is no long-term store, Rehearsal worker or Sleep schedule; when `ltm` is configured, `rehearsal`
+still follows the table above unless set to `false`.
+
 `stm` and `rehearsal` are still gated per session by `memory:session`, and **every session starts off**
 (`enabled: false`): installing the package compacts nothing until the host sets `enabled: true` (every session on) or
 a session runs `memory:session`. To make session memory the agent's compaction system:
@@ -110,6 +115,15 @@ recall over the exchange archive, triggers and procedures. See
 Both components are opt-in and state their model calls. The session tiers are off by default: with the
 `memory:session` toggle off they make no model call, no store write and no branch read. With it on, STM and
 Rehearsal use separate worker calls ([Session cost, security, and failure behavior](#session-cost-security-and-failure-behavior)).
+
+**Cost of the 0.17.0 default.** With `memorySystem()` and no config, `enabled` is `false` and nothing runs until
+the host sets `enabled: true` or a session runs `memory:session`; `ltm`, `rehearsal` and `sleep` are off, so there is
+no long-term store, no Rehearsal call and no Sleep schedule. With `enabled: true` (the reference host's default), only
+STM runs: about 34 worker calls and 1.9M total tokens per session on plan 218.5's Session-Bench run; plan 223 Task 0.6
+adds the closing line to each STM request and one follow-up call after a reply with a single call. Turn it off by
+setting `enabled: false` or omitting the package. Long-term memory is opted in by configuring `ltm` (lexical retrieval
+makes no model call; set `rehearsal: false` to keep Rehearsal off); Sleep never schedules itself and runs only when a
+host calls it, with `sleep: false` or omitted leaving it off.
 Rehearsal checks for new STM records at episode end. Its automatic mid-episode pass triggers at the
 80,000-token STM backstop ([Rehearsal](#rehearsal)). Measured on Session-Bench (W = 32K, 36 sessions of 8–14 tasks,
 plan 218.5 Task 1), STM-only made about 34 worker calls and used about 1.9M total tokens per session, against
@@ -3596,6 +3610,10 @@ defaults change only where a row's own rule says so: scope priming went off.
 > This is the contract the package will keep once it graduates from the experimental line. Until then it is a statement of
 > intent, not a promise. From graduation it sits under the kernel's
 > [compatibility promise](https://github.com/ashiqrniloy/prism/blob/main/docs/compatibility.md).
+
+**0.17.0 status:** the session tier (`enabled`, `stm`, `context`, `worker`, `recallLimits`, `sources`) is the stable
+default, with STM as the only memory system in force. `rehearsal`, `scope`, `ltm` and `sleep` remain experimental and
+off unless configured; plan 223 Task 4's graduation is deferred, so the contract below remains post-graduation intent.
 
 At API level 1 a host can rely on the export names and signatures in [Stable exports](#stable-exports), the command
 and tool names below, the ledger and state record names, the long-term memory note files and preset contracts, and the `contract` config fields, for the whole `0.13.x` line

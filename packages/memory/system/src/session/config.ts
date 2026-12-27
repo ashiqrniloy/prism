@@ -759,11 +759,12 @@ export interface MemorySessionComponents {
 
 /**
  * Applies the session tiers' defaults. A component section may be `false` or `null` (the system config's component
- * values): its fields then take their defaults, and `components` says whether it runs (default: Rehearsal runs).
+ * values): its fields then take their defaults, and `components` says whether it runs (default: Rehearsal off; the
+ * package passes its resolved components, setup.ts).
  */
 export function resolveMemorySystemConfig(
   input: MemorySessionConfigInput = {},
-  components: MemorySessionComponents = { rehearsal: true },
+  components: MemorySessionComponents = { rehearsal: false },
 ): ResolvedMemorySystemConfig {
   assertNoRetiredMemorySystemKeys(input);
   const section = <T>(value: T | false | null | undefined): T | undefined => (value === false || value === null ? undefined : value);
