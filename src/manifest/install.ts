@@ -338,11 +338,17 @@ function rootName(parsed: unknown): string | undefined {
 /** The npm root a `file:` directory names, read before anything runs in it. */
 async function readDirectoryName(dir: string, scope: ManifestScope): Promise<string> {
   let name: string | undefined;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const path = join(dir, "package.json");
-    if ((await stat(path)).size <= MAX_TARBALL_MANIFEST) name = rootName(JSON.parse(await readFile(path, "utf8")));
+    handle = await open(path, "r");
+    if ((await handle.stat()).size <= MAX_TARBALL_MANIFEST) {
+      name = rootName(JSON.parse(await handle.readFile("utf8")));
+    }
   } catch {
     // Reported below: without a name there is nothing to check against policy.
+  } finally {
+    await handle?.close();
   }
   return name ?? fail("install_failed", scope, "The file: directory has no package.json with a valid package name.");
 }

@@ -189,7 +189,7 @@ export function compareExports(packed, plain) {
   const differing = ids.filter((id) => text(packed.records.get(id)) !== text(plain.records.get(id)));
   return {
     compared: ids.length,
-    differing: differing.map((id) => id.replace("\n", " ")),
+    differing: differing.map((id) => id.replaceAll("\n", " ")),
     stateEqual: JSON.stringify(packed.state) === JSON.stringify(plain.state),
   };
 }

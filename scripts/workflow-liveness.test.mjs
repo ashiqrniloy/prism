@@ -667,6 +667,7 @@ test("d8_scheduled_ci: only sandbox-browser keeps a schedule; credentialed sched
   assert.match(sandbox, /PRISM_TEST_DOCKER_IMAGE/);
   assert.match(sandbox, /PRISM_ENABLE_PLAYWRIGHT_GATE == '1'/);
   assert.match(sandbox, /packages\/tools\/coding\/src\/security\/__tests__\/docker-sandbox\.test\.ts/);
+  assert.match(sandbox, /docker pull "\$PRISM_TEST_DOCKER_IMAGE"/, "the sandbox runner must pull the pinned image before the Docker leg");
   assert.doesNotMatch(sandbox, /bun --cwd packages\/tools/, "sandbox-browser must run explicit test files, not whole tool suites");
 });
 
@@ -676,4 +677,15 @@ test("live_matrix_commands_target_live_sources", () => {
     assert.ok(existsSync(join(ROOT, suite.source)), `${suite.id} source does not exist: ${suite.source}`);
     assert.doesNotMatch(suite.command, /(^|\s)dist\//, `${suite.id} command must target TypeScript source, not dist/`);
   }
+});
+
+test("release_verify_keeps_sdk_ready_log_outside_checkout", () => {
+  const workflow = readFileSync(join(WORKFLOWS, "release.yml"), "utf8");
+  assert.match(workflow, /\$\{RUNNER_TEMP\}\/sdk-ready\.log/, "the verify log belongs in RUNNER_TEMP");
+  assert.doesNotMatch(
+    workflow,
+    /\|\s*tee\s+sdk-ready\.log/,
+    "writing sdk-ready.log in the checked-out tree fails root_holds_only_project_files",
+  );
+  assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/sdk-ready\.log/);
 });

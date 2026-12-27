@@ -35,16 +35,18 @@ const end = (id: string): string => `# prism-overlay ${id} end`;
 export async function resolveGitExclude(worktree: string, options: { fs?: GitExcludeFs } = {}): Promise<string> {
   const fs = options.fs ?? nodeFs;
   const dotGit = join(resolve(worktree), ".git");
-  const stat = await fs.lstat(dotGit).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") notGit();
+  let handle: Awaited<ReturnType<GitExcludeFs["open"]>>;
+  try {
+    handle = await fs.open(dotGit, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") notGit();
     throw error;
-  });
-  if (stat.isDirectory()) return join(dotGit, "info", "exclude");
-  if (!stat.isFile()) notGit();
-  const handle = await fs.open(dotGit, "r");
+  }
   let text: string;
   try {
-    if (!(await handle.stat()).isFile()) notGit();
+    const stat = await handle.stat();
+    if (stat.isDirectory()) return join(dotGit, "info", "exclude");
+    if (!stat.isFile()) notGit();
     text = await handle.readFile("utf8");
   } finally {
     await handle.close();

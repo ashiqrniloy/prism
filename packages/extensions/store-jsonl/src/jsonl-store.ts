@@ -59,8 +59,8 @@ async function writeAtomicFile(path: string, data: string | Uint8Array, mode: nu
     handle = undefined;
     await rename(temp, path);
   } catch (error) {
-    if (handle !== undefined) await handle.close().catch(() => undefined);
-    await unlink(temp).catch(() => undefined);
+    if (handle !== undefined) await handle.close().catch(ignore("closing the temp file after a failed write is cleanup only"));
+    await unlink(temp).catch(ignore("removing the unpublished temp file after a failed write is cleanup only"));
     throw error;
   }
 }

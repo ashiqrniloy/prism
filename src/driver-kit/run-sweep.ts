@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createContainedPathResolver } from "../node/contained-path.js";
 import { ignore } from "../util/ignore.js";
@@ -103,14 +104,25 @@ const isRecordedVendor = (vendor: ProcessIdentity, record: RunRecord): boolean =
 
 /** Whether the file at `path` is still the one the run wrote. `shared`: another run's block lists it too. */
 async function isRunFile(path: string, file: OverlayFile, shared: boolean): Promise<boolean> {
-  const stat = await lstat(path);
-  if (!stat.isFile()) return false;
-  // The other block may be for this path in a linked worktree, or for a newer run's copy that replaced this one.
-  if (shared && stat.mtimeMs !== file.mtimeMs) return false;
-  // The host died between creating the file and filling it.
-  if (file.mtimeMs === undefined && stat.size === 0) return true;
-  const hash = createHash("sha256").update(await readFile(path));
-  return hash.digest("hex") === file.sha256;
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return false;
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return false;
+    // The other block may be for this path in a linked worktree, or for a newer run's copy that replaced this one.
+    if (shared && stat.mtimeMs !== file.mtimeMs) return false;
+    // The host died between creating the file and filling it.
+    if (file.mtimeMs === undefined && stat.size === 0) return true;
+    const bytes = await handle.readFile();
+    return createHash("sha256").update(bytes).digest("hex") === file.sha256;
+  } finally {
+    await handle.close();
+  }
 }
 
 /**

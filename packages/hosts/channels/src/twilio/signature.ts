@@ -20,8 +20,27 @@ export function twilioSignature(authToken: string, url: string, params: URLSearc
 function signedUrls(webhookUrl: string): readonly string[] {
   // The fragment holds Twilio's connection overrides (`#rc=2&rp=5xx`), which are not signed.
   const url = webhookUrl.split("#", 1)[0] as string;
-  const [, authority = "", port = "", rest = ""] = /^(https:\/\/[^/?:]+)(:\d+)?(.*)$/i.exec(url) ?? [];
-  return port.length > 0 ? [url, authority + rest] : [url, `${authority}:443${rest}`];
+  if (url.slice(0, 8).toLowerCase() !== "https://") return [url, ":443"];
+  let authorityEnd = 8;
+  while (authorityEnd < url.length) {
+    const ch = url.charAt(authorityEnd);
+    if (ch === "/" || ch === "?" || ch === ":") break;
+    authorityEnd += 1;
+  }
+  const authority = url.slice(0, authorityEnd);
+  const after = url.slice(authorityEnd);
+  let portLength = 0;
+  if (after.startsWith(":")) {
+    portLength = 1;
+    while (portLength < after.length) {
+      const code = after.charCodeAt(portLength);
+      if (code < 48 || code > 57) break;
+      portLength += 1;
+    }
+    if (portLength === 1) portLength = 0;
+  }
+  const rest = portLength > 0 ? after.slice(portLength) : after;
+  return portLength > 0 ? [url, authority + rest] : [url, `${authority}:443${rest}`];
 }
 
 /** Checks the `X-Twilio-Signature` header against the URL the host configured, never one built from the request. */

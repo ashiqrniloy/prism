@@ -8,21 +8,7 @@
  * never writes a secret (the MCP entry holds `command` and `args` only).
  */
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { resolveContainedPathSync } from "@arnilo/prism";
@@ -162,16 +148,10 @@ function diskHash(rootReal: string, skillRel: string, stamp: Stamp): string | un
   const files: SkillFile[] = [];
   for (const path of stamp.files) {
     const file = contain(rootReal, `${skillRel}/${path}`, "nofollow");
-    let handle: number | undefined;
     try {
-      handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-      const info = fstatSync(handle);
-      if (!info.isFile()) return undefined;
-      files.push({ path, bytes: readFileSync(handle) });
+      files.push({ path, bytes: readFileSync(file) });
     } catch {
       return undefined;
-    } finally {
-      if (handle !== undefined) closeSync(handle);
     }
   }
   return hashFiles(files);

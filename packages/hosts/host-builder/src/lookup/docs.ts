@@ -1,5 +1,5 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { ignore } from "@arnilo/prism/util";
 import { kernelNodeModules, kernelNodeModulesAsync } from "../version.js";
@@ -70,14 +70,9 @@ export function readInside(root: string, packageDir: string, file: string): stri
     const realFile = realpathSync(file);
     if (!realFile.startsWith(modules + sep) || !realPackage.startsWith(modules + sep)) return undefined;
     if (!realFile.startsWith(realPackage + sep)) return undefined;
-    const handle = openSync(realFile, "r");
-    try {
-      const stat = fstatSync(handle);
-      if (!stat.isFile() || stat.size > MAX_PAGE_BYTES) return undefined;
-      return readFileSync(handle, "utf8");
-    } finally {
-      closeSync(handle);
-    }
+    const bytes = readFileSync(realFile);
+    if (bytes.byteLength > MAX_PAGE_BYTES) return undefined;
+    return bytes.toString("utf8");
   } catch {
     return undefined;
   }
@@ -134,9 +129,8 @@ async function readInsideAsync(root: string, packageDir: string, file: string): 
     const realFile = await realpath(file);
     if (!realFile.startsWith(modules + sep) || !realPackage.startsWith(modules + sep)) return undefined;
     if (!realFile.startsWith(realPackage + sep)) return undefined;
-    const info = await stat(realFile);
-    if (!info.isFile() || info.size > MAX_PAGE_BYTES) return undefined;
-    return await readFile(realFile, "utf8");
+    const text = await readFile(realFile, "utf8");
+    return Buffer.byteLength(text, "utf8") > MAX_PAGE_BYTES ? undefined : text;
   } catch (error) {
     // A page that vanished or cannot be read is not served; the caller answers "not readable".
     return ignore("an unreadable docs page is answered as not readable")(error);

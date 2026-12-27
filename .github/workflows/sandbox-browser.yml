@@ -40,6 +40,11 @@ jobs:
         run: |
           bun test --timeout=0 packages/tools/coding/src/security/__tests__/egress.test.ts --test-name-pattern "egress|dns pin"
           bun test --timeout=0 packages/tools/browser/src/__tests__/policy.test.ts --test-name-pattern "browser Task 6 policy"
+      - name: pull digest-pinned Docker sandbox image
+        if: ${{ vars.PRISM_TEST_DOCKER_IMAGE != '' }}
+        env:
+          PRISM_TEST_DOCKER_IMAGE: ${{ vars.PRISM_TEST_DOCKER_IMAGE }}
+        run: docker pull "$PRISM_TEST_DOCKER_IMAGE"
       - name: protected Docker sandbox matrix
         if: ${{ vars.PRISM_TEST_DOCKER_IMAGE != '' }}
         timeout-minutes: 5

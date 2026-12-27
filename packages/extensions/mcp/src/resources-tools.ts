@@ -98,7 +98,7 @@ async function listServer(server: ReadableServer, offset: number, signal?: Abort
 /** Names inside `{?a,b}` and `{&a}`: a query part may be left out, a path part may not. */
 function optionalNames(template: string): ReadonlySet<string> {
   const names = [...template.matchAll(/\{[?&]([^{}]*)\}/g)].flatMap((match) => (match[1] ?? "").split(","));
-  return new Set(names.map((name) => name.replace("*", "").trim()));
+  return new Set(names.map((name) => name.replaceAll("*", "").trim()));
 }
 
 /** Expands a listed template. The SDK's `match` is never used: it backtracks on templates the server writes. */

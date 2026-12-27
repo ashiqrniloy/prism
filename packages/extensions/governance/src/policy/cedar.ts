@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
 import { type ApprovalRequirement, normalizeRequirements } from "./approvals.js";
@@ -83,10 +83,16 @@ export async function readCedarFile(label: string, path: string): Promise<string
   if (!isAbsolute(path)) throw invalid(`${label} must be an absolute path`);
   let bytes: Uint8Array;
   try {
-    const info = await stat(path);
-    if (!info.isFile()) throw invalid(`${label} is not a file`);
-    if (info.size > MAX_CEDAR_TEXT_BYTES) throw invalid(`${label} exceeds ${MAX_CEDAR_TEXT_BYTES} bytes`);
-    bytes = await readFile(path);
+    const handle = await open(path, "r");
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw invalid(`${label} is not a file`);
+      if (info.size > MAX_CEDAR_TEXT_BYTES) throw invalid(`${label} exceeds ${MAX_CEDAR_TEXT_BYTES} bytes`);
+      bytes = await handle.readFile();
+      if (bytes.byteLength > MAX_CEDAR_TEXT_BYTES) throw invalid(`${label} exceeds ${MAX_CEDAR_TEXT_BYTES} bytes`);
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     if (error instanceof PolicyError) throw error;
     throw invalid(`${label} could not be read (${(error as { readonly code?: string }).code ?? "unknown error"})`);

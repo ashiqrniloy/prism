@@ -147,5 +147,20 @@ export function withheldCards(calls: readonly CardCall[], prefix: string, url: s
 
 /** A card's text as alternating plain and code parts: every odd part is the inside of a code block. */
 export function cardParts(text: string): readonly string[] {
-  return text.split(/```\n([\s\S]*?)\n```/);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (;;) {
+    const start = text.indexOf("```\n", cursor);
+    if (start < 0) {
+      parts.push(text.slice(cursor));
+      return parts;
+    }
+    const end = text.indexOf("\n```", start + 4);
+    if (end < 0) {
+      parts.push(text.slice(cursor));
+      return parts;
+    }
+    parts.push(text.slice(cursor, start), text.slice(start + 4, end));
+    cursor = end + 4;
+  }
 }

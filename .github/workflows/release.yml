@@ -78,20 +78,20 @@ jobs:
             PRISM_TEST_POSTGRES_URL="postgres://prism:prism@localhost:5432/prism" PRISM_RELEASE_POSTGRES_JOB=1 phase release:gate bun run release:gate
             phase security:threat-suites bun run security:threat-suites
             echo "== sdk:ready all phases passed"
-          } 2>&1 | tee sdk-ready.log
+          } 2>&1 | tee "${RUNNER_TEMP}/sdk-ready.log"
         timeout-minutes: 30
       - name: summarize SDK failure
         if: failure()
         run: |
           echo "### error markers in sdk-ready.log" >> "$GITHUB_STEP_SUMMARY"
-          grep -nE '^== sdk:ready phase|^error:|Exited with code [1-9]|✖|AssertionError|Killed|SIGKILL|ELIFECYCLE|exceeded threshold|exceeded ceiling|WebAssembly|Out of memory|ENOMEM|No space left' sdk-ready.log | tail -80 >> "$GITHUB_STEP_SUMMARY" || true
+          grep -nE '^== sdk:ready phase|^error:|Exited with code [1-9]|✖|AssertionError|Killed|SIGKILL|ELIFECYCLE|exceeded threshold|exceeded ceiling|WebAssembly|Out of memory|ENOMEM|No space left' "${RUNNER_TEMP}/sdk-ready.log" | tail -80 >> "$GITHUB_STEP_SUMMARY" || true
           echo "### tail of sdk-ready.log" >> "$GITHUB_STEP_SUMMARY"
-          tail -200 sdk-ready.log >> "$GITHUB_STEP_SUMMARY"
+          tail -200 "${RUNNER_TEMP}/sdk-ready.log" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
         with:
           name: sdk-ready-log
-          path: sdk-ready.log
+          path: ${{ runner.temp }}/sdk-ready.log
           retention-days: 7
           if-no-files-found: ignore
 

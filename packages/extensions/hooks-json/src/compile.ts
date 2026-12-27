@@ -12,7 +12,7 @@
  * Registrations are active once the package loads. No extension kernel.
  */
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, type Stats } from "node:fs";
+import { readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -144,20 +144,18 @@ function pinnedFileSize(
 function workspaceFileBytes(entry: string, cwd: string, handler: CommandHookHandler): Uint8Array | undefined {
   const path = workspaceEntryPath(entry, cwd);
   if (path === undefined) return undefined;
-  let handle: number | undefined;
-  let info: Stats | undefined;
+  let bytes: Uint8Array;
   try {
-    handle = openSync(path, "r");
-    info = fstatSync(handle);
+    bytes = readFileSync(path);
   } catch (error) {
-    info = ignore("an argv entry that is not a readable file is not pinned")(error);
+    return ignore("an argv entry that is not a readable file is not pinned")(error);
   }
-  if (handle === undefined) return undefined;
-  try {
-    return pinnedFileSize(info, entry, handler) === undefined ? undefined : readFileSync(handle);
-  } finally {
-    closeSync(handle);
+  if (bytes.byteLength > MAX_PINNED_FILE_BYTES) {
+    throw new HooksConfigError(
+      `hook ${JSON.stringify(handler.command)}: ${entry} is over ${MAX_PINNED_FILE_BYTES} bytes and cannot be pinned`,
+    );
   }
+  return bytes;
 }
 
 /** {@link workspaceFileBytes} without blocking the event loop: the per-spawn re-check. */

@@ -1,5 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type PackageAPI, resolveContainedPath, type ToolDefinition } from "@arnilo/prism";
@@ -84,7 +99,14 @@ async function image(path: string, bytes?: Buffer, container?: DisposableSandbox
   const mode = stat.mode & 0o7777;
   if (stat.isSymbolicLink()) return { bytes: await readlink(path, { encoding: "buffer" }), mode, link: true };
   if (!stat.isFile()) throw new Error("unsupported checkpoint target");
-  return { bytes: bytes ?? (await readFile(path)), mode, link: false };
+  if (bytes !== undefined) return { bytes, mode, link: false };
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error("unsupported checkpoint target");
+    return { bytes: await handle.readFile(), mode, link: false };
+  } finally {
+    await handle.close();
+  }
 }
 
 async function restore(file: FileState, bytes: Buffer | undefined, container?: DisposableSandbox) {

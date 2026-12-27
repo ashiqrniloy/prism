@@ -414,7 +414,10 @@ describe("packaging guard", () => {
   it("extensions schedules publishes its source and README without tests or a cron dependency", () => {
     const manifest = readPkg("packages/extensions");
     assert.equal((manifest.exports as Record<string, string>)["./schedules"], "./schedules/src/index.ts");
-    const files = getPackList("packages/extensions", "@arnilo/prism-extensions").filter((file) => file.startsWith("schedules/"));
+    // npm includes a nested LICENSE automatically in some versions; it is legal and not a shipped source change.
+    const files = getPackList("packages/extensions", "@arnilo/prism-extensions").filter(
+      (file) => file.startsWith("schedules/") && file !== "schedules/LICENSE",
+    );
     assert.deepEqual(files.sort(), [
       "schedules/README.md",
       "schedules/src/config.ts",
