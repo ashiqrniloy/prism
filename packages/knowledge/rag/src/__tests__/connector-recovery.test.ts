@@ -16,6 +16,11 @@ import {
 import { retrieveVisible } from "../retrieve.js";
 import { cleanup, connectorSyncer, found, provides, ragAgent, scope, staffOnly, storedIds, tempDir } from "./connector-fixtures.js";
 
+/** Offline fetch for service/git connectors that must never reach the network. */
+const noFetch = (async () => {
+  throw new Error("connector test attempted a network fetch");
+}) as unknown as typeof globalThis.fetch;
+
 const realSetTimeout = globalThis.setTimeout;
 
 beforeEach(() => {
@@ -302,9 +307,7 @@ describe("lost access does not wait for the embedder", () => {
     let down = false;
     let changes: KnowledgeChange[] = ["a", "b", "c", "d", "e", "f"].map((id) => upsert(id, `${id} policy`, ["staff", "execs"]));
     const service: KnowledgeConnector = { listChanges: async () => ({ changes, resumeCursor: "1", done: true }) };
-    const { sync, store } = await connectorSyncer(s3, globalThis.fetch, { embedder: flakyEmbedder(() => down) }, [
-      provides({ "acme.s3": service }),
-    ]);
+    const { sync, store } = await connectorSyncer(s3, noFetch, { embedder: flakyEmbedder(() => down) }, [provides({ "acme.s3": service })]);
     await sync();
     changes = [
       upsert("a", "a new policy", ["staff", "execs"]),
@@ -367,10 +370,10 @@ describe("lost access does not wait for the embedder", () => {
     const store = createMemoryVectorStore();
     let changes: KnowledgeChange[] = [upsert("a", "a policy"), upsert("b", "b policy")];
     const services = [provides({ "acme.s3": { listChanges: async () => ({ changes, resumeCursor: "1", done: true }) } })];
-    await (await connectorSyncer(s3, globalThis.fetch, { store }, services)).sync();
+    await (await connectorSyncer(s3, noFetch, { store }, services)).sync();
     changes = [upsert("a", "a new policy", ["execs"]), { kind: "delete", sourceId: "b" }];
     const embedder = { ...flakyEmbedder(() => true), dimensions: 0 };
-    assert.equal((await (await connectorSyncer(s3, globalThis.fetch, { store, embedder }, services)).sync()).state, "failed");
+    assert.equal((await (await connectorSyncer(s3, noFetch, { store, embedder }, services)).sync()).state, "failed");
     assert.deepEqual(await found(store, "policy", ["staff"]), []);
   });
 
@@ -409,7 +412,7 @@ describe("lost access does not wait for the embedder", () => {
 it("hidden_document_of_another_embedder_is_passed_over", async () => {
   const store = createMemoryVectorStore();
   const service: KnowledgeConnector = { listChanges: async () => ({ changes: [upsert("a", "x policy")], resumeCursor: "1", done: true }) };
-  await (await connectorSyncer(s3, globalThis.fetch, { store }, [provides({ "acme.s3": service })])).sync();
+  await (await connectorSyncer(s3, noFetch, { store }, [provides({ "acme.s3": service })])).sync();
   const options = { embedder: createHashEmbedder({ dimensions: 8, id: "new-model" }), store, scope };
   const hidden = await retrieveVisible("policy", options, (metadata) => metadata.ragConnector === undefined);
   assert.deepEqual(hidden.hits, []);

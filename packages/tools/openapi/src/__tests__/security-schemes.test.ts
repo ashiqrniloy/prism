@@ -37,13 +37,14 @@ const SCHEMES: JsonObject = {
 };
 
 let dir: string;
-const originalFetch = globalThis.fetch;
+const g = globalThis as { fetch?: typeof fetch };
+const originalFetch = g.fetch;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "prism-openapi-security-"));
   Object.assign(process.env, SECRETS);
 });
 afterEach(() => {
-  globalThis.fetch = originalFetch;
+  g.fetch = originalFetch;
 });
 afterAll(() => {
   for (const name of Object.keys(SECRETS)) delete process.env[name];
@@ -79,7 +80,7 @@ async function call(
     }),
   );
   const sent: Sent[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  g.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     sent.push({ url: String(input), headers });
     return Response.json({

@@ -72,8 +72,7 @@ function runIdOf(event: AgentEvent): string | undefined {
 export function dispatchEvent(session: RuntimeAgentSession, event: AgentEvent, redactor: SecretRedactor | undefined): void {
   const runId = runIdOf(event);
   const run = session.runScope;
-  const sequenced =
-    runId !== undefined && run?.id === runId ? ({ ...event, seq: run.nextEventSeq++ } as AgentEvent) : event;
+  const sequenced = runId !== undefined && run?.id === runId ? ({ ...event, seq: run.nextEventSeq++ } as AgentEvent) : event;
   const redacted = redactAgentEvent(sequenced, redactor);
   for (const subscriber of session.subscribers) subscriber.push(redacted);
   observe(session, redacted);

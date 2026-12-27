@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askEveryTool, createAgent, providerDone, providerTextDelta, toolCallContent } from "@arnilo/prism";
-import { providerPackage } from "@arnilo/prism/provider-kit";
+import { mockProvider } from "@arnilo/prism/testing";
 import { parseArgs, UsageError } from "../cli/args.js";
 import { pendingCommand } from "../cli/pending.js";
 import { sessionsCommand } from "../cli/sessions.js";
@@ -58,27 +58,15 @@ function capture() {
 
 test("prism_agent_pending_prints_decision_lines", async () => {
   const host = layout();
-  let turn = 0;
   const agent = await createAgent({
     id: "pending-seed",
     model: MODEL,
     ownership: DEFAULT_OWNERSHIP,
     packages: [
       sqlitePackage(join(host.root, "sessions.db")),
-      providerPackage("mock-provider", [
-        {
-          id: "mock",
-          async *generate() {
-            turn += 1;
-            if (turn === 1) {
-              yield { type: "tool_call" as const, call: toolCallContent("call-1", "write", { value: "ok" }) };
-              yield providerDone();
-              return;
-            }
-            yield providerTextDelta("finished");
-            yield providerDone();
-          },
-        },
+      mockProvider([
+        [{ type: "tool_call" as const, call: toolCallContent("call-1", "write", { value: "ok" }) }, providerDone()],
+        [providerTextDelta("finished"), providerDone()],
       ]),
     ],
     hooks: (hooks) => {

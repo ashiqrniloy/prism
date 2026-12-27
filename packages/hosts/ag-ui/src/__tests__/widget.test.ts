@@ -18,9 +18,10 @@ import { mountPrismChat, type PrismChatOptions } from "../widget/index.js";
 import { parseMarkdown } from "../widget/markdown.js";
 import { StubDocument, StubNode } from "./widget-dom.js";
 
-const realFetch = globalThis.fetch;
+const g = globalThis as { fetch?: typeof fetch };
+const realFetch = g.fetch;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  g.fetch = realFetch;
 });
 
 interface Sent {
@@ -32,7 +33,7 @@ interface Sent {
 /** Answers the widget's requests in-process and records them; nothing reaches a network. */
 function serve(answer: (request: Request, index: number) => Response | Promise<Response>): Sent[] {
   const sent: Sent[] = [];
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
+  g.fetch = (async (url: string, init: RequestInit) => {
     sent.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) as Record<string, unknown> });
     return await answer(new Request(new URL(url, "https://page.test"), init), sent.length - 1);
   }) as unknown as typeof fetch;

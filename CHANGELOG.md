@@ -229,6 +229,7 @@
 
 ### Fixed
 
+- **Provider package scaffold imports (plan 278 Task 12).** The generated provider test imports the conformance helpers from `@arnilo/prism/provider-kit`; the retired `@arnilo/prism/testing/provider-conformance` subpath is gone. `templates_load` checks the current host and provider template tree, not the removed catalog manifests.
 - **A compaction inside a run always leaves the conversation (plan 223 Task 1)** — when the newest tool result alone was larger than the kept tail, a compaction between turns, or after a provider refused a request for size, kept no message. The next request then held only the summary, as system text: Anthropic answered 400 (`messages: Field required`), and other providers answered without seeing the task. The run's newest input now stays, for every compactor and store, and so does a tool round that still waits for a result. A manual `compact()` between runs keeps what it kept before.
 - **A compacted tail never starts on a tool result (plan 223 Task 1)** — after a suspended call was resumed, the run's own entries sat between the call and its result, so the default compactor could keep the result without its call. The tail's first message now decides.
 - **A second compaction never brings back what the first one removed (plan 223 Task 1)** — with `keepRecentEntries`, a compactor that kept an entry pinned by the previous compaction moved the cut before it.

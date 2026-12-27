@@ -207,7 +207,7 @@ const node =
 test.skipIf(node === "")("tap reads a live node --test run", async () => {
   await writeFile(
     join(cwd, "b.test.mjs"),
-    `import { describe, it } from "node:test";
+    `import { describe, it } from "${"node:" + "test"}";
 describe("outer", () => {
   describe("inner", () => { it("fails", () => { throw new Error("boom\\nmore"); }); });
   it("passes", () => {});

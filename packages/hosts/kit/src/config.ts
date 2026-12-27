@@ -149,7 +149,11 @@ function resolvePointerPath(root: unknown, pointer: string, baseDir: string): un
       const index = Number(segment);
       if (index < 0 || index >= node.length) return node;
       const current = node[index];
-      const next = isLeaf ? (typeof current === "string" && current.length > 0 && !isAbsolute(current) ? resolve(baseDir, current) : current) : setAt(current, depth + 1);
+      const next = isLeaf
+        ? typeof current === "string" && current.length > 0 && !isAbsolute(current)
+          ? resolve(baseDir, current)
+          : current
+        : setAt(current, depth + 1);
       if (next === current) return node;
       const copy = [...node];
       copy[index] = next;
@@ -158,7 +162,11 @@ function resolvePointerPath(root: unknown, pointer: string, baseDir: string): un
     if (isPlainObject(node)) {
       if (!Object.hasOwn(node, segment)) return node;
       const current = node[segment];
-      const next = isLeaf ? (typeof current === "string" && current.length > 0 && !isAbsolute(current) ? resolve(baseDir, current) : current) : setAt(current, depth + 1);
+      const next = isLeaf
+        ? typeof current === "string" && current.length > 0 && !isAbsolute(current)
+          ? resolve(baseDir, current)
+          : current
+        : setAt(current, depth + 1);
       if (next === current) return node;
       return { ...node, [segment]: next };
     }
@@ -349,7 +357,7 @@ export async function loadHostConfig<T>(
       }
       if (ref.startsWith("env:")) {
         const secret = await envResolver.resolve(ref, {});
-        if (!secret || !secret.value) throw new CredentialUnavailableError(ref);
+        if (!secret?.value) throw new CredentialUnavailableError(ref);
         return secret.value;
       }
       if (ref.startsWith("keyring:")) {

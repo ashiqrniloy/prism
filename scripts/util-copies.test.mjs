@@ -40,6 +40,10 @@ export const ALLOWED = new Map([
   ["src/driver-kit/relay-protocol.ts isRecord", "the relay's import closure is pinned by relay_imports_only_relay_module"],
   ["src/hooks/bus.ts isRecord", "accepts arrays; hook results and payload args depend on it"],
   ["src/json-safe.ts isPlainObject", "also requires an Object.prototype or null prototype"],
+  [
+    "packages/hosts/kit/src/config.ts isPlainObject",
+    "also requires an Object.prototype or null prototype; config merge refuses class/custom prototypes",
+  ],
   ["src/provider-kit/transport.ts errorMessage", "joins the cause's message"],
   ["src/testing/driver-conformance.ts delay", "takes no signal"],
   ["packages/extensions/mcp/src/reconnect.ts delay", "resolves false on abort instead of rejecting"],

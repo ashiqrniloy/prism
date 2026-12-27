@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
 import { type Principal, SessionNotFoundError } from "../index.js";
-import {
-  PRINCIPAL_ISOLATION_OPERATIONS,
-  type PrincipalIsolationAdapter,
-  principalIsolationConformance,
-} from "../testing/index.js";
+import { PRINCIPAL_ISOLATION_OPERATIONS, type PrincipalIsolationAdapter, principalIsolationConformance } from "../testing/index.js";
 
 interface FakeSession {
   readonly id: string;
@@ -54,9 +50,7 @@ function makeFakeSurface(
           return id;
         },
         async list() {
-          return [...sessions.values()]
-            .filter((s) => !s.deleted && (bugs.leakList || s.owner === me))
-            .map((s) => s.id);
+          return [...sessions.values()].filter((s) => !s.deleted && (bugs.leakList || s.owner === me)).map((s) => s.id);
         },
         async read(id: string) {
           const s = sessions.get(id);
@@ -160,9 +154,7 @@ describe("principalIsolationConformance", () => {
     assert.ok(resumeFailure, "expected a resume failure");
     assert.match(resumeFailure.message ?? "", /forbidden/i);
 
-    const distinguishableDelete = await principalIsolationConformance(
-      makeFakeSurface({ distinguishableMessageOnDelete: true }),
-    );
+    const distinguishableDelete = await principalIsolationConformance(makeFakeSurface({ distinguishableMessageOnDelete: true }));
     assert.equal(distinguishableDelete.ok, false);
     const deleteFailure = distinguishableDelete.failures.find((f) => f.operation === "delete");
     assert.ok(deleteFailure, "expected a delete failure");

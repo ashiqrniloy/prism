@@ -4,15 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCallbackBroker } from "../driver-kit/index.js";
-import type {
-  AgentEvent,
-  ExternalActivity,
-  ExternalToolDecision,
-  JsonValue,
-  Message,
-  RunController,
-  ToolCallDecision,
-} from "../index.js";
+import type { AgentEvent, ExternalActivity, ExternalToolDecision, JsonValue, Message, RunController, ToolCallDecision } from "../index.js";
 import { createScriptedHostUi, loopConformance } from "../testing/index.js";
 
 /** A driver-shaped loop: it never calls `turn()`, so every effect goes through the driver primitives. */

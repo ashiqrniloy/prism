@@ -181,5 +181,3 @@ export function createRuntimeApprovals(ctx: RuntimeContext, core: RuntimeCore) {
 
   return { issue };
 }
-
-export type RuntimeApprovals = ReturnType<typeof createRuntimeApprovals>;

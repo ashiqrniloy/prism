@@ -1,4 +1,5 @@
 import type { ApprovalOutcome, Decision, JsonObject, Message, PendingDecision, StructuredOutputOptions, Usage } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import { invalid, RequestError, systemRefused, unsupported } from "./errors.js";
 import { modelNamed, type ServedModel } from "./models.js";
 import type { RunRequest } from "./request-run.js";
@@ -8,7 +9,6 @@ import {
   clientSystem,
   type FieldRules,
   IGNORED_FIELDS,
-  isRecord,
   type MessageDialect,
   outputTokens,
   parseMessages,

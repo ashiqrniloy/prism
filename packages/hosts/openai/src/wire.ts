@@ -1,4 +1,5 @@
 import type { ContentBlock, JsonObject, Message, StructuredOutputOptions, Usage } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import { BodyReadError, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import { invalid, RequestError, systemRefused, unsupported } from "./errors.js";
 import { modelNamed, type ServedModel } from "./models.js";
@@ -299,8 +300,4 @@ export function wireUsage(usage: Usage) {
 
 export function jsonResponse(body: unknown, status = 200, headers: Readonly<Record<string, string>> = {}): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

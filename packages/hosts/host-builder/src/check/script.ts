@@ -1,3 +1,4 @@
+import { isRecord } from "@arnilo/prism/util";
 import { HostBuilderError } from "../errors.js";
 
 export const MAX_RUN_SCRIPT_TURNS = 8;
@@ -21,10 +22,6 @@ export interface RunHostInput {
 
 function invalid(message: string): HostBuilderError {
   return new HostBuilderError("ERR_PRISM_HOST_BUILDER_ENTRY", message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Validates the mock script and prompt before a child is spawned; throws ENTRY on any malformed part. */

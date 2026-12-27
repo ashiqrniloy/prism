@@ -177,4 +177,6 @@ try {
 } finally {
   for (const { proxy } of live?.proxies ?? []) proxy.stop();
 }
-console.log(`done: ${todo.length} jobs asked, ${usage.calls} calls, $${usd().toFixed(3)} this run${stopped ? `, stopped by ${stopped}` : ""}`);
+console.log(
+  `done: ${todo.length} jobs asked, ${usage.calls} calls, $${usd().toFixed(3)} this run${stopped ? `, stopped by ${stopped}` : ""}`,
+);

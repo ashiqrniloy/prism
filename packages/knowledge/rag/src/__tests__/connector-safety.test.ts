@@ -33,6 +33,11 @@ import {
   storedIds,
 } from "./connector-fixtures.js";
 
+/** Offline fetch for service/git connectors that must never reach the network. */
+const noFetch = (async () => {
+  throw new Error("connector test attempted a network fetch");
+}) as unknown as typeof globalThis.fetch;
+
 beforeEach(() => {
   process.env.PRISM_TEST_CONNECTOR_TOKEN = "safety-token";
 });
@@ -140,7 +145,7 @@ describe("grants follow the config and the source", () => {
         await inner.set(status);
       },
     };
-    const { sync, store } = await connectorSyncer(s3, globalThis.fetch, {}, [provides({ "acme.s3": service, "rag.status": rows })]);
+    const { sync, store } = await connectorSyncer(s3, noFetch, {}, [provides({ "acme.s3": service, "rag.status": rows })]);
     await sync();
     doc = upsert("a", "the secret merger policy", ["execs"]);
     broken = true;
@@ -162,7 +167,7 @@ describe("grants follow the config and the source", () => {
     };
     let doc = upsert("a", "the old policy", ["staff"]);
     const service: KnowledgeConnector = { listChanges: async () => ({ changes: [doc], resumeCursor: "1", done: true }) };
-    const { sync, store } = await connectorSyncer(s3, globalThis.fetch, { embedder }, [provides({ "acme.s3": service })]);
+    const { sync, store } = await connectorSyncer(s3, noFetch, { embedder }, [provides({ "acme.s3": service })]);
     await sync();
     doc = upsert("a", "the new policy", ["execs"]);
     down = true;
@@ -178,7 +183,7 @@ describe("grants follow the config and the source", () => {
     const many = Array.from({ length: 40 }, (_, n) => `group-${n}`);
     const changes = [upsert("a", "alpha policy"), upsert("b", "beta policy", many), upsert("c", "gamma policy")];
     const service: KnowledgeConnector = { listChanges: async () => ({ changes, resumeCursor: "1", done: true }) };
-    const { sync, store } = await connectorSyncer(s3, globalThis.fetch, {}, [provides({ "acme.s3": service })]);
+    const { sync, store } = await connectorSyncer(s3, noFetch, {}, [provides({ "acme.s3": service })]);
     const report = await sync();
     assert.deepEqual([report.state, report.code, report.withheld], ["partial", "documents_withheld", 1]);
     assert.deepEqual(await found(store, "policy", ["staff", "group-1"]), ["service:s3/a", "service:s3/c"]);
@@ -228,7 +233,7 @@ describe("one document or one server cannot stop the connector", () => {
     const text = `${"w".repeat(501)}\n\n`.repeat(2_084);
     assert.throws(() => chunkText(text, { sourceId: "a" }), /chunk count exceeds 2048/);
     const root = await repository({ "a.md": text, "b.md": "Beta policy." });
-    const { sync, store } = await connectorSyncer(gitConfig(root), globalThis.fetch);
+    const { sync, store } = await connectorSyncer(gitConfig(root), noFetch);
     const report = await sync();
     assert.deepEqual([report.state, report.withheld, report.upserted], ["partial", 1, 1]);
     await commit(root, { "c.md": "Gamma policy." });
@@ -245,7 +250,7 @@ describe("one document or one server cannot stop the connector", () => {
     const stream = `commit refs/heads/deep\ncommitter P <p@example.com> 1700000000 +0000\ndata 1\nx\n${file(long)}${file(longer)}${file("c.md")}\n`;
     const imported = spawnSync("/usr/bin/git", ["fast-import", "--quiet"], { cwd: root, input: stream, encoding: "utf8" });
     assert.equal(imported.status, 0, imported.stderr);
-    const { sync, store } = await connectorSyncer(gitConfig(root, { ref: "deep" }), globalThis.fetch);
+    const { sync, store } = await connectorSyncer(gitConfig(root, { ref: "deep" }), noFetch);
     const report = await sync();
     assert.deepEqual([report.state, report.upserted, report.withheld], ["indexed", 2, 0], report.message);
     assert.ok((await storedIds(store)).includes("git:h/c.md"));
@@ -260,13 +265,13 @@ describe("one document or one server cannot stop the connector", () => {
     const service: KnowledgeConnector = {
       listChanges: async () => ({ changes: [big, upsert("b", "beta policy")], resumeCursor: "1", done: true }),
     };
-    const { sync, store } = await connectorSyncer(s3, globalThis.fetch, {}, [provides({ "acme.s3": service })]);
+    const { sync, store } = await connectorSyncer(s3, noFetch, {}, [provides({ "acme.s3": service })]);
     assert.deepEqual([(await sync()).withheld, await storedIds(store)], [1, ["service:s3/b"]]);
   });
 
   it("nul_characters_are_not_stored", async () => {
     const root = await repository({ "a.md": "Alpha\0 policy." });
-    const { sync, store } = await connectorSyncer(gitConfig(root), globalThis.fetch);
+    const { sync, store } = await connectorSyncer(gitConfig(root), noFetch);
     await sync();
     const stored = await store.listByThread?.({
       tenantId: scope.tenantId,
@@ -360,7 +365,7 @@ describe("one document or one server cannot stop the connector", () => {
         return { changes: [], resumeCursor: cursor(), done: false };
       },
     });
-    const fresh = await connectorSyncer(s3, globalThis.fetch, {}, [provides({ "acme.s3": endless(() => `c${calls}`) })]);
+    const fresh = await connectorSyncer(s3, noFetch, {}, [provides({ "acme.s3": endless(() => `c${calls}`) })]);
     const report = await fresh.sync();
     assert.deepEqual([report.state, calls], ["failed", 100]);
     assert.match(String((await (await connectorSyncer(wiki, endlessConfluence())).sync()).message), /100 empty pages in a row/);
@@ -369,7 +374,7 @@ describe("one document or one server cannot stop the connector", () => {
     const circle: KnowledgeConnector = {
       listChanges: async () => ({ changes: [upsert("a", "alpha policy")], resumeCursor: `c${turn++ % 3}`, done: false }),
     };
-    assert.equal((await (await connectorSyncer(s3, globalThis.fetch, {}, [provides({ "acme.s3": circle })])).sync()).state, "failed");
+    assert.equal((await (await connectorSyncer(s3, noFetch, {}, [provides({ "acme.s3": circle })])).sync()).state, "failed");
     assert.equal(turn, 4);
   });
 

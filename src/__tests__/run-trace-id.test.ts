@@ -102,7 +102,8 @@ describe("run trace id end to end (plan 269 Task 2)", () => {
     assert.ok(recorded.usage.length > 0, "provider and run-total usage rows are written");
     assert.ok(recorded.usage.every((row) => row.traceId === traceId));
     const started = recorded.events.find((row) => row.type === "run.started");
-    assert.equal((started?.event as Extract<AgentEvent, { type: "run.started" }>).traceId, traceId);
+    assert.ok(started, "a run.started event was recorded");
+    assert.equal((started.event as Extract<AgentEvent, { type: "run.started" }>).traceId, traceId);
     await agent.dispose();
   });
 

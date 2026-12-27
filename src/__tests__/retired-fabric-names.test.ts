@@ -65,6 +65,7 @@ describe("retired fabric package name (plan 216 Task 5)", () => {
       /CHANGELOG\.md$/,
       /^scripts\/compat-baseline\/arnilo__prism-memory\.txt$/,
       /^scripts\/(budgets|coverage-thresholds|independent-packages|retired-names)\.json$/, // dated rationale notes
+      /^packages\/hosts\/host-builder\/data\/retired-names\.json$/, // shipped copy of the retired-name inventory
       /^packages\/memory\/system\/src\/ltm\/__tests__\/ltm-port\.test\.ts$/, // asserts the old service stays retired
       /^scripts\/memory-bench\/(task5-[a-z-]+\.mjs|cleanup-criteria\.json)$/,
       /^packages\/memory\/system\/README\.md$/,

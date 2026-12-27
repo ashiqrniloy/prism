@@ -22461,6 +22461,14 @@
     {
       "name": "validateState",
       "reason": "a `RunWorkflowOptions` field (`@arnilo/prism-extensions/workflows`, plan 249); the retired name was a 0.12 `@arnilo/prism-core`/`@arnilo/prism-workflows` export"
+    },
+    {
+      "name": "operationId",
+      "reason": "a field name on channel operation records; the retired 0.12 export was a different thing"
+    },
+    {
+      "name": "closeWorkerPool",
+      "reason": "an internal worker-pool helper in @arnilo/prism-tools/work, named in its README; the retired 0.12 export was in @arnilo/prism-work"
     }
   ],
   "allow": [

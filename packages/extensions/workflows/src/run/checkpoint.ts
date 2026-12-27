@@ -43,6 +43,9 @@ import { compensableOf, compensationReport, declaresCompensation, openCompensati
 import type { RuntimeNodeState, SchedulerState } from "./main.js";
 import { firstSuspension, readSuspensions, suspensionOwner, suspensionsRecord } from "./suspensions.js";
 
+/** UTF-8 bytes of the JSON literal `null`, the serialized placeholder of an unserializable iteration output. */
+const NULL_JSON_BYTES = 4;
+
 export function createCheckpointParts(redactor?: SecretRedactor): CheckpointParts {
   return {
     redactor,
@@ -84,7 +87,7 @@ export function recordStateHistoryPart(
   value: JsonObject,
   existing?: SerializedPart<JsonObject>,
 ): SerializedPart<JsonObject> {
-  const part = existing ?? serializePart(value) ?? { value, json: "null", bytes: 4 };
+  const part = existing ?? serializePart(value) ?? { value, json: "null", bytes: NULL_JSON_BYTES };
   const prev = parts.history.get(version);
   const key = String(version);
   const nextEntryBytes = entryByteLength(key, part.bytes);
@@ -122,7 +125,7 @@ function resolveCurrentStatePart(state: SchedulerState, redactor?: SecretRedacto
     return state.parts.currentStatePart;
   }
   const redacted = redactValue(state.state, redactor);
-  const part = serializePart(redacted) ?? { value: redacted, json: "null", bytes: 4 };
+  const part = serializePart(redacted) ?? { value: redacted, json: "null", bytes: NULL_JSON_BYTES };
   state.parts.currentStateSource = state.state;
   state.parts.currentStatePart = part;
   return part;
@@ -213,7 +216,7 @@ function serializeIterationRecord(
     source: iteration,
     record,
     bytes,
-    outputBytes: iterOutputPart?.bytes ?? 4,
+    outputBytes: iterOutputPart?.bytes ?? NULL_JSON_BYTES,
   };
 }
 
@@ -336,7 +339,7 @@ function resolveNodeOutputPart(
     return { value: part.value, part, bytes: part.bytes };
   }
   state.parts.outputs.delete(nodeId);
-  return { value: redacted, bytes: 4 };
+  return { value: redacted, bytes: NULL_JSON_BYTES };
 }
 
 function resolveNodeLastOutputPart(
@@ -364,7 +367,7 @@ function resolveNodeLastOutputPart(
     return { value: part.value, part, bytes: part.bytes };
   }
   state.parts.lastOutputs.delete(nodeId);
-  return { value: redacted, bytes: 4 };
+  return { value: redacted, bytes: NULL_JSON_BYTES };
 }
 
 export function syncNodeCheckpoint(

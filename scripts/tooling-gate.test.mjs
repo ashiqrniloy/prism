@@ -160,7 +160,7 @@ describe("tooling gates fail on violations", () => {
       "src/artifacts/artifacts.ts",
       "packages/hosts/channels/src/approvals.ts",
       "packages/hosts/channels/src/pairing.ts",
-      "packages/hosts/channels/src/telegram.ts",
+      "packages/hosts/channels/src/adapter-kit.ts",
     ];
     const BUN_NATIVE_HASH = /\bBun\s*\.\s*(?:hash|CryptoHasher)\s*\(/g;
     const count = (source) => [...source.matchAll(BUN_NATIVE_HASH)].length;

@@ -11,7 +11,6 @@ import {
   providerTextDelta,
   type RunLedger,
   type RunRecord,
-  type RunResult,
   toolCallContent,
   type ToolCallRecord,
   type UsageRecord,
@@ -150,10 +149,7 @@ describe("live event sequence numbers (plan 269 Task 3)", () => {
     assert.equal(progressEvents.length, 1);
     assert.equal(progressEvents[0]?.seq, 3);
     assert.equal(progressEvents[0]?.seqFrom, 1);
-    assert.equal(
-      progressEvents[0]?.type === "tool.progress" ? progressEvents[0].progress : undefined,
-      3,
-    );
+    assert.equal(progressEvents[0]?.type === "tool.progress" ? progressEvents[0].progress : undefined, 3);
   });
 
   it("ledger_sequence_equals_live_seq", async () => {
@@ -226,7 +222,9 @@ describe("live event sequence numbers (plan 269 Task 3)", () => {
     assert.ok(pending);
     const pendingDecisions =
       pending.kind === "suspended_run"
-        ? ((pending.data as { state: { pendingCalls?: { approvalId: string }[] } }).state.pendingCalls ?? []).map((entry) => entry.approvalId)
+        ? ((pending.data as { state: { pendingCalls?: { approvalId: string }[] } }).state.pendingCalls ?? []).map(
+            (entry) => entry.approvalId,
+          )
         : [];
     assert.equal(pendingDecisions.length, 1);
     const resumed = await collect(

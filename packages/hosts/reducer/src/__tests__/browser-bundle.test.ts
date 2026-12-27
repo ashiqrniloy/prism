@@ -17,7 +17,9 @@ test("reducer_bundles_for_the_browser", async () => {
     minify: false,
   });
   assert.equal(result.success, true, result.logs.map((log) => log.message).join("\n"));
-  const text = await result.outputs[0]!.text();
+  const output = result.outputs[0];
+  assert.ok(output, "the browser build emitted an output");
+  const text = await output.text();
   assert.ok(text.includes("initialAgentView"));
   assert.ok(text.includes("reduceAgentEvent"));
   assert.doesNotMatch(text, /(?:from\s*|require\(\s*)["']node:/);

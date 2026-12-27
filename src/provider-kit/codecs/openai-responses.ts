@@ -200,9 +200,6 @@ export function openAIResponsesBody(request: ProviderRequest, options: OpenAIRes
   return result as JsonObject;
 }
 
-/** Body builder alias, matching the Chat codec's naming. */
-export const buildOpenAIResponsesBody = openAIResponsesBody;
-
 /**
  * Function tools are flat on the Responses wire (`name`/`parameters` at the top level), not wrapped
  * in a `function` object the way Chat Completions requires.

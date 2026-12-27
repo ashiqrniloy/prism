@@ -57,13 +57,8 @@ function normalize(value: unknown, root: string): string {
     const record = node as Record<string, unknown>;
     const metadata = record.metadata;
     const meta =
-      metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)
-        ? (metadata as Record<string, unknown>)
-        : undefined;
-    if (
-      (meta?.source === "fabric-directory" || meta?.source === "fabric-rules") &&
-      typeof meta.tokens === "number"
-    ) {
+      metadata !== null && typeof metadata === "object" && !Array.isArray(metadata) ? (metadata as Record<string, unknown>) : undefined;
+    if ((meta?.source === "fabric-directory" || meta?.source === "fabric-rules") && typeof meta.tokens === "number") {
       let contentLength: number | undefined;
       if (typeof record.content === "string") contentLength = record.content.length;
       else if (Array.isArray(record.content)) {

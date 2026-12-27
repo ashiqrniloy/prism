@@ -6,6 +6,15 @@ import { initialAgentView, reduceAgentEvent } from "../index.js";
 const event = <T extends AgentEvent>(value: T): T => value;
 const base = (type: string, sessionId = "s1", runId = "r1") => ({ type, sessionId, runId }) as unknown as AgentEvent;
 
+function required<T>(value: T | undefined, label: string): T {
+  assert.ok(value !== undefined, `expected ${label}`);
+  return value;
+}
+
+function session(view: ReturnType<typeof initialAgentView>, id = "s1") {
+  return required(view.sessions[id], `session ${id}`);
+}
+
 const decision: PendingDecision = {
   approvalId: "a1",
   kind: "tool_approval",
@@ -19,11 +28,11 @@ test("reducer_builds_messages_from_deltas_and_final", () => {
   view = reduceAgentEvent(view, event({ type: "run.started", sessionId: "s1", runId: "r1", traceId: "abc123" }));
   view = reduceAgentEvent(view, event({ type: "message.delta", sessionId: "s1", runId: "r1", content: { type: "text", text: "hel" } }));
   view = reduceAgentEvent(view, event({ type: "message.delta", sessionId: "s1", runId: "r1", content: { type: "text", text: "lo" } }));
-  const streaming = view.sessions.s1!;
+  const streaming = session(view);
   assert.equal(streaming.messages.length, 1);
-  assert.equal(streaming.messages[0]!.role, "assistant");
-  assert.equal(streaming.messages[0]!.text, "hello");
-  assert.equal(streaming.messages[0]!.streaming, true);
+  assert.equal(required(streaming.messages[0], "message 0").role, "assistant");
+  assert.equal(required(streaming.messages[0], "message 0").text, "hello");
+  assert.equal(required(streaming.messages[0], "message 0").streaming, true);
 
   view = reduceAgentEvent(
     view,
@@ -43,7 +52,7 @@ test("reducer_builds_messages_from_deltas_and_final", () => {
       message: { id: "u1", role: "user", content: [{ type: "text", text: "question" }] },
     }),
   );
-  const messages = view.sessions.s1!.messages;
+  const messages = session(view).messages;
   assert.deepEqual(
     messages.map(({ id, role, text, streaming: live }) => ({ id, role, text, live })),
     [
@@ -52,7 +61,7 @@ test("reducer_builds_messages_from_deltas_and_final", () => {
     ],
   );
   // Pure: the earlier view still holds the streamed value.
-  assert.equal(streaming.messages[0]!.text, "hello");
+  assert.equal(required(streaming.messages[0], "message 0").text, "hello");
 });
 
 test("reducer_tracks_tool_call_lifecycle", () => {
@@ -66,7 +75,7 @@ test("reducer_tracks_tool_call_lifecycle", () => {
       call: { type: "tool_call", id: "c1", name: "write", arguments: { path: "x" } },
     }),
   );
-  assert.deepEqual(view.sessions.s1!.toolCalls.c1, { id: "c1", name: "write", status: "started" });
+  assert.deepEqual(session(view).toolCalls.c1, { id: "c1", name: "write", status: "started" });
 
   view = reduceAgentEvent(
     view,
@@ -80,9 +89,9 @@ test("reducer_tracks_tool_call_lifecycle", () => {
       metadata: { stage: "disk" },
     }),
   );
-  assert.deepEqual(view.sessions.s1!.toolCalls.c1!.progress, { percent: 50 });
-  assert.deepEqual(view.sessions.s1!.toolCalls.c1!.progressMetadata, { stage: "disk" });
-  assert.equal(view.sessions.s1!.toolCalls.c1!.status, "started");
+  assert.deepEqual(session(view).toolCalls.c1.progress, { percent: 50 });
+  assert.deepEqual(session(view).toolCalls.c1.progressMetadata, { stage: "disk" });
+  assert.equal(session(view).toolCalls.c1.status, "started");
 
   view = reduceAgentEvent(
     view,
@@ -97,7 +106,7 @@ test("reducer_tracks_tool_call_lifecycle", () => {
       status: "finished",
     }),
   );
-  const call = view.sessions.s1!.toolCalls.c1!;
+  const call = session(view).toolCalls.c1;
   assert.equal(call.status, "finished");
   assert.equal(call.summary, "wrote x");
   assert.equal(call.durationMs, 42);
@@ -105,7 +114,7 @@ test("reducer_tracks_tool_call_lifecycle", () => {
 
 test("reducer_lists_and_clears_pending_decisions", () => {
   const view0 = initialAgentView();
-  let view = reduceAgentEvent(
+  const view = reduceAgentEvent(
     view0,
     event({
       type: "run.suspended",
@@ -121,8 +130,8 @@ test("reducer_lists_and_clears_pending_decisions", () => {
       },
     }),
   );
-  assert.deepEqual(view.sessions.s1!.pending, [decision]);
-  assert.equal(view.sessions.s1!.runs.r1!.status, "suspended");
+  assert.deepEqual(session(view).pending, [decision]);
+  assert.equal(session(view).runs.r1.status, "suspended");
 
   const cleared = reduceAgentEvent(
     view,
@@ -134,22 +143,22 @@ test("reducer_lists_and_clears_pending_decisions", () => {
       via: "resume",
     }),
   );
-  assert.deepEqual(cleared.sessions.s1!.pending, []);
-  assert.equal(cleared.sessions.s1!.runs.r1!.status, "suspended");
+  assert.deepEqual(session(cleared).pending, []);
+  assert.equal(session(cleared).runs.r1.status, "suspended");
 
   const resumed = reduceAgentEvent(view, event({ type: "run.started", sessionId: "s1", runId: "r1", resumed: true, traceId: "trace-1" }));
-  assert.deepEqual(resumed.sessions.s1!.pending, []);
-  assert.equal(resumed.sessions.s1!.runs.r1!.status, "running");
-  assert.equal(resumed.sessions.s1!.runs.r1!.traceId, "trace-1");
+  assert.deepEqual(session(resumed).pending, []);
+  assert.equal(session(resumed).runs.r1.status, "running");
+  assert.equal(session(resumed).runs.r1.traceId, "trace-1");
   // Original view is unchanged.
-  assert.deepEqual(view.sessions.s1!.pending, [decision]);
+  assert.deepEqual(session(view).pending, [decision]);
 });
 
 test("reducer_records_seq_gaps", () => {
   let view = initialAgentView();
   view = reduceAgentEvent(view, { ...base("message.delta"), seq: 1, content: { type: "text", text: "a" } } as AgentEvent);
   view = reduceAgentEvent(view, { ...base("message.delta"), seq: 4, content: { type: "text", text: "d" } } as AgentEvent);
-  assert.deepEqual(view.sessions.s1!.gaps, [{ runId: "r1", from: 2, to: 3 }]);
+  assert.deepEqual(session(view).gaps, [{ runId: "r1", from: 2, to: 3 }]);
 
   // A coalesced event's seqFrom marks the first absorbed event, so it does not create a gap.
   let coalesced = initialAgentView();
@@ -160,13 +169,13 @@ test("reducer_records_seq_gaps", () => {
     seqFrom: 2,
     content: { type: "text", text: "e" },
   } as AgentEvent);
-  assert.deepEqual(coalesced.sessions.s1!.gaps, []);
+  assert.deepEqual(session(coalesced).gaps, []);
 
   // Runs are tracked separately.
   let runs = initialAgentView();
   runs = reduceAgentEvent(runs, { ...base("message.delta"), seq: 1, content: { type: "text", text: "a" } } as AgentEvent);
   runs = reduceAgentEvent(runs, { ...base("message.delta", "s1", "r2"), seq: 3, content: { type: "text", text: "b" } } as AgentEvent);
-  assert.deepEqual(runs.sessions.s1!.gaps, [{ runId: "r2", from: 1, to: 2 }]);
+  assert.deepEqual(session(runs).gaps, [{ runId: "r2", from: 1, to: 2 }]);
 });
 
 test("reducer_ignores_unknown_events_boundedly", () => {
@@ -223,15 +232,15 @@ test("reducer_accumulates_usage_and_run_trace_without_double_counting", () => {
       usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, cacheReadTokens: 3, cacheWriteTokens: 1 },
     }),
   );
-  assert.deepEqual(view.sessions.s1!.usage, {
+  assert.deepEqual(session(view).usage, {
     inputTokens: 10,
     outputTokens: 5,
     totalTokens: 15,
     cacheReadTokens: 3,
     cacheWriteTokens: 1,
   });
-  assert.equal(view.sessions.s1!.runs.r1!.status, "completed");
-  assert.equal(view.sessions.s1!.runs.r1!.traceId, "trace-1");
+  assert.equal(session(view).runs.r1.status, "completed");
+  assert.equal(session(view).runs.r1.traceId, "trace-1");
 
   // A run that only reports its run total (no turn events) still counts it.
   view = reduceAgentEvent(
@@ -244,7 +253,7 @@ test("reducer_accumulates_usage_and_run_trace_without_double_counting", () => {
       usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
     }),
   );
-  assert.deepEqual(view.sessions.s1!.usage, {
+  assert.deepEqual(session(view).usage, {
     inputTokens: 12,
     outputTokens: 6,
     totalTokens: 18,
@@ -261,5 +270,5 @@ test("a_delta_that_only_adds_citations_or_a_server_tool_opens_no_message", () =>
   ] as const) {
     view = reduceAgentEvent(view, event({ type: "message.delta", sessionId: "s1", runId: "r1", content }));
   }
-  assert.deepEqual(view.sessions.s1!.messages, []);
+  assert.deepEqual(session(view).messages, []);
 });

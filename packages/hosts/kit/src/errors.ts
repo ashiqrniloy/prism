@@ -116,11 +116,7 @@ export class HostConfigError extends Error {
   readonly code = "ERR_PRISM_HOST_CONFIG" as const;
   readonly file: string;
   readonly issues: readonly HostConfigIssue[];
-  constructor(
-    file: string,
-    message: string,
-    options?: { readonly issues?: readonly HostConfigIssue[]; readonly cause?: unknown },
-  ) {
+  constructor(file: string, message: string, options?: { readonly issues?: readonly HostConfigIssue[]; readonly cause?: unknown }) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "HostConfigError";
     this.file = file;

@@ -1,6 +1,9 @@
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
 import { utf8ByteLength } from "@arnilo/prism/util";
 import { WorkflowCheckpointError } from "./errors.js";
+
+/** UTF-8 bytes of the JSON literal `null`, the serialized placeholder of an unserializable checkpoint value. */
+const NULL_JSON_BYTES = 4;
 import {
   DEFAULT_LIST_PAGE_SIZE,
   DEFAULT_MAX_CHECKPOINT_BYTES,
@@ -447,7 +450,7 @@ function redactHistoryVersion(
     return { redactedVal: existingPart.value, bytes: existingPart.bytes };
   }
   const redactedVal = redactValue(verVal, redactor);
-  return { redactedVal, bytes: serializePart(redactedVal)?.bytes ?? 4 };
+  return { redactedVal, bytes: serializePart(redactedVal)?.bytes ?? NULL_JSON_BYTES };
 }
 
 function syncAdapterCurrentState(
@@ -471,7 +474,7 @@ function syncAdapterCurrentState(
       ? parts.currentStatePart
       : (() => {
           const redacted = redactValue(value.state, redactor);
-          return serializePart(redacted) ?? { value: redacted, json: "null", bytes: 4 };
+          return serializePart(redacted) ?? { value: redacted, json: "null", bytes: NULL_JSON_BYTES };
         })();
   cache.currentStateSource = value.state;
   cache.currentStatePart = part;

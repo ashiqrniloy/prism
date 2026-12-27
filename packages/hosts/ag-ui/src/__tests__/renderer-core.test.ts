@@ -164,12 +164,7 @@ describe("A2UI renderer core", () => {
       delete (Object.prototype as unknown as Record<string, unknown>)[polluted];
       delete (Array.prototype as unknown as Record<string, unknown>)[polluted];
     };
-    const paths = [
-      `/__proto__/${polluted}`,
-      `/a/__proto__/${polluted}`,
-      `/list/__proto__/${polluted}`,
-      "/__proto__",
-    ];
+    const paths = [`/__proto__/${polluted}`, `/a/__proto__/${polluted}`, `/list/__proto__/${polluted}`, "/__proto__"];
     for (const path of paths) {
       cleanup();
       try {
@@ -194,11 +189,7 @@ describe("A2UI renderer core", () => {
       delete (Object.prototype as unknown as Record<string, unknown>)[polluted];
     };
     try {
-      const fresh = reduce([
-        createSurface("s"),
-        updateDataModel("s", "/ok", "yes"),
-        updateDataModel("s", `/__proto__/${polluted}`, "yes"),
-      ]);
+      const fresh = reduce([createSurface("s"), updateDataModel("s", "/ok", "yes"), updateDataModel("s", `/__proto__/${polluted}`, "yes")]);
       assert.equal(fresh.result.error?.code, "ERR_PRISM_A2UI_OP");
       assert.equal(fresh.surfaces.size, 0, "nothing partial applied");
       assert.deepEqual(fresh.result.changed, []);

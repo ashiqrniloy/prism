@@ -88,6 +88,7 @@ function sanctioned(rel: string): boolean {
     /^scripts\/security-[a-z-]+\.test\.mjs$/.test(rel) ||
     rel.startsWith("scripts/compat-baseline/") ||
     rel === "scripts/retired-names.json" ||
+    rel === "packages/hosts/host-builder/data/retired-names.json" ||
     rel === "scripts/budgets.json"
   );
 }
@@ -132,13 +133,15 @@ describe("retired migration-era shapes (plan 215 Task 27)", () => {
 
     // Channels are host libraries, not packages: their connect options are refs resolved by
     // resolveChannelSecretRef, which rejects a literal, and the low-level adapters take a lazy source.
-    const telegram = readFileSync(join(ROOT, "packages/hosts/channels/src/telegram.ts"), "utf8");
+    const telegramConnect = readFileSync(join(ROOT, "packages/hosts/channels/src/telegram/connect.ts"), "utf8");
+    const telegramApi = readFileSync(join(ROOT, "packages/hosts/channels/src/telegram/api.ts"), "utf8");
+    const telegramWebhook = readFileSync(join(ROOT, "packages/hosts/channels/src/telegram/webhook.ts"), "utf8");
     const signal = readFileSync(join(ROOT, "packages/hosts/channels/src/signal.ts"), "utf8");
-    assert.match(telegram, /resolveChannelSecretRef\(agent, options\.token\)/);
-    assert.match(telegram, /resolveChannelSecretRef\(agent, options\.webhookSecret\)/);
+    assert.match(telegramConnect, /resolveChannelSecretRef\(agent, options\.token\)/);
+    assert.match(telegramConnect, /resolveChannelSecretRef\(agent, options\.webhookSecret\)/);
     assert.match(signal, /resolveChannelSecretRef\(agent, options\.account\)/);
-    assert.match(telegram, /readonly botToken: ChannelSecretSource;/);
-    assert.match(telegram, /readonly webhookSecret: ChannelSecretSource;/);
+    assert.match(telegramApi, /readonly botToken: ChannelSecretSource;/);
+    assert.match(telegramWebhook, /readonly webhookSecret: ChannelSecretSource;/);
   });
 
   it("retired_names_absent", () => {

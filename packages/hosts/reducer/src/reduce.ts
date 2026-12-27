@@ -5,7 +5,6 @@ import type {
   ViewMessage,
   ViewPendingDecision,
   ViewRun,
-  ViewRunStatus,
   ViewSession,
   ViewToolCall,
   ViewUsage,
@@ -194,7 +193,8 @@ function observeRun(view: AgentView, event: AgentEvent): AgentView {
     }
     const run = existing ?? { runId, status: "running" };
     const last = run.lastSeq ?? 0;
-    const first = seqFrom ?? seq!;
+    const first = seqFrom ?? seq;
+    if (first === undefined) return session;
     const newest = Math.max(last, seq ?? first, first);
     const gaps = first > last + 1 ? [...session.gaps, { runId, from: last + 1, to: first - 1 }] : session.gaps;
     return {
@@ -236,8 +236,9 @@ const HANDLERS: HandlerTable = {
     }),
   "turn.started": noop,
   "turn.completed": (view, event) => {
-    if (event.usage === undefined) return cloneView(view);
-    return updateSession(view, event.sessionId, (session) => addTurnUsage(session, event.runId, event.usage!));
+    const usage = event.usage;
+    if (usage === undefined) return cloneView(view);
+    return updateSession(view, event.sessionId, (session) => addTurnUsage(session, event.runId, usage));
   },
   "message.delta": (view, event) =>
     updateSession(view, event.sessionId, (session) => {
@@ -276,14 +277,15 @@ const HANDLERS: HandlerTable = {
       }
       let index = -1;
       for (let cursor = session.messages.length - 1; cursor >= 0; cursor -= 1) {
-        const entry = session.messages[cursor]!;
-        if (entry.role === "assistant" && entry.streaming && entry.runId === event.runId) {
+        const entry = session.messages[cursor];
+        if (entry !== undefined && entry.role === "assistant" && entry.streaming && entry.runId === event.runId) {
           index = cursor;
           break;
         }
       }
+      const existingMessage = index >= 0 ? session.messages[index] : undefined;
       const finalMessage: ViewMessage = {
-        id: id ?? (index >= 0 ? session.messages[index]!.id : messageId(event.runId, "assistant", session.messages.length)),
+        id: id ?? existingMessage?.id ?? messageId(event.runId, "assistant", session.messages.length),
         role: "assistant",
         text,
         runId: event.runId,

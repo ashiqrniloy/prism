@@ -368,20 +368,6 @@ export function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
- * Returns true if baseUrl is an http: URL pointing to a non-loopback host.
- */
-export function isPlaintextRemote(baseUrl: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(baseUrl);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "http:") return false;
-  return !isLoopbackHost(url.hostname);
-}
-
-/**
  * Returns the origin (without userinfo) if baseUrl is an http: non-loopback endpoint.
  */
 export function plaintextRemoteOrigin(baseUrl: string): string | undefined {

@@ -85,7 +85,10 @@ describe("sessions.pending and the suspended filter (plan 269 Task 5)", () => {
       for await (const event of session.resume(await decisionIds(suspended.pending ?? []))) events.push(event);
       assert.equal(events.at(-1)?.type, "run.completed");
       assert.deepEqual(await reopened.sessions.pending("s"), []);
-      assert.equal((await reopened.sessions.list({ suspended: true, limit: 10 })).items.some((item) => item.sessionId === "s"), false);
+      assert.equal(
+        (await reopened.sessions.list({ suspended: true, limit: 10 })).items.some((item) => item.sessionId === "s"),
+        false,
+      );
       assert.equal((await reopened.sessions.list({ limit: 10 })).items.find((item) => item.sessionId === "s")?.suspended, undefined);
     } finally {
       await reopened.dispose();
@@ -117,10 +120,7 @@ describe("sessions.pending and the suspended filter (plan 269 Task 5)", () => {
   });
 
   it("list_suspended_returns_only_suspended_sessions and suspended_marker_clears_after_resume (memory and SQLite)", async () => {
-    for (const store of [
-      createMemorySessionStore(),
-      createSqlitePersistence({ filename: ":memory:" }),
-    ] as const) {
+    for (const store of [createMemorySessionStore(), createSqlitePersistence({ filename: ":memory:" })] as const) {
       const ownership = { tenantId: "tenant-a", userId: "user-a" };
       const first = await agentWith(store, ownership, ["call"]);
       const suspended = await (await first.session({ id: "s", create: true })).run("go");

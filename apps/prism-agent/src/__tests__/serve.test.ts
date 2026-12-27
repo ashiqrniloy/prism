@@ -5,8 +5,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelProvider } from "@arnilo/prism";
-import { providerPackage } from "@arnilo/prism/provider-kit";
+import { definePackage, type ModelProvider } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import { parseArgs, type ServeArgs, UsageError } from "../cli/args.js";
 import { serveCommand } from "../cli/serve.js";
@@ -281,7 +280,15 @@ function slowPackages() {
       yield providerDone();
     },
   };
-  return { packages: [providerPackage("slow-serve", [provider])], started, release: () => release() };
+  const host = definePackage({
+    name: "@prism-agent/slow-serve-provider",
+    version: "0.0.0",
+    requires: { api: 4 },
+    setup(prism) {
+      prism.providers.register(provider);
+    },
+  })();
+  return { packages: [host], started, release: () => release() };
 }
 
 test("reference_serve_drains_on_sigterm", async () => {

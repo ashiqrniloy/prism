@@ -234,28 +234,4 @@ function isMediaContentBlock(block: ContentBlock): block is MediaContentBlock {
   return contentBlockInputModality(block) !== undefined;
 }
 
-export function defaultProviderFilename(block: MediaContentBlock, fallback: string): string {
-  if ("name" in block && block.name) return block.name;
-  if (block.type === "document") return "document.pdf";
-  if (block.type === "audio") return `audio.${audioFormatExtension(declaredMediaType(block))}`;
-  return fallback;
-}
-
-function audioFormatExtension(mediaType: string): string {
-  const normalized = mediaType.toLowerCase();
-  if (normalized.includes("wav")) return "wav";
-  if (normalized.includes("mpeg") || normalized.includes("mp3")) return "mp3";
-  if (normalized.includes("ogg")) return "ogg";
-  if (normalized.includes("flac")) return "flac";
-  if (normalized.includes("webm")) return "webm";
-  if (normalized.includes("m4a") || normalized.includes("mp4")) return "m4a";
-  return "wav";
-}
-
-function declaredMediaType(block: MediaContentBlock): string {
-  if ("mediaType" in block && block.mediaType) return block.mediaType;
-  if (block.type === "image" && block.mimeType) return block.mimeType;
-  return "application/octet-stream";
-}
-
 export const DEFAULT_PROVIDER_MEDIA_ITEM_BYTES = DEFAULT_MAX_MEDIA_ITEM_BYTES;

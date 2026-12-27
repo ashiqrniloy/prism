@@ -152,22 +152,26 @@ export async function suspendDurable(
       fallbackAgentId: "agent",
     });
   const sessionLimits = session.sessionLimitsSnapshot();
-  const saved = await persistDurableRaw(session, {
-    ...state,
-    leafId: session.currentLeafId,
-    status: "suspended",
-    interruption: input.interruption,
-    ...(input.messages ? { input: input.messages } : {}),
-    // A resumed run's legacy single `pending` was replayed (run, denied, or staged again into
-    // `pendingCalls`); a re-suspension must not carry it forward to run a second time (plan 255 Task 8).
-    pending: input.pending,
-    ...(input.pendingCalls ? { pendingCalls: input.pendingCalls } : {}),
-    nestedRuns: input.nestedRuns ?? state.nestedRuns,
-    ...(loopState ? { loopState } : {}),
-    counters: input.limits.snapshot(),
-    ...trackerState(input.limits),
-    ...(sessionLimits ? { sessionLimits } : {}),
-  }, session.runScope?.nextEventSeq ?? state.lastEventSeq);
+  const saved = await persistDurableRaw(
+    session,
+    {
+      ...state,
+      leafId: session.currentLeafId,
+      status: "suspended",
+      interruption: input.interruption,
+      ...(input.messages ? { input: input.messages } : {}),
+      // A resumed run's legacy single `pending` was replayed (run, denied, or staged again into
+      // `pendingCalls`); a re-suspension must not carry it forward to run a second time (plan 255 Task 8).
+      pending: input.pending,
+      ...(input.pendingCalls ? { pendingCalls: input.pendingCalls } : {}),
+      nestedRuns: input.nestedRuns ?? state.nestedRuns,
+      ...(loopState ? { loopState } : {}),
+      counters: input.limits.snapshot(),
+      ...trackerState(input.limits),
+      ...(sessionLimits ? { sessionLimits } : {}),
+    },
+    session.runScope?.nextEventSeq ?? state.lastEventSeq,
+  );
   // Store-slot anchor (roadmap §2.4 ask path): one self-contained entry so a new process over the
   // same session store can find and resume the suspension with no other read.
   await session.appendEntry(
@@ -315,17 +319,21 @@ export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | und
   // state drops its loop state and is final.
   const continuableStop = ctx.loopFinishReason === "hook_stop" || ctx.loopFinishReason === "hook_limit" ? ctx.loopFinishReason : undefined;
   const runState = session.durable?.state
-    ? await persistDurable(session, {
-        ...session.durable.state,
-        status: "succeeded",
-        ...(continuableStop ? { stopReason: continuableStop, leafId: session.currentLeafId } : {}),
-        pending: undefined,
-        pendingCalls: undefined,
-        nestedRuns: undefined,
-        stickyDecisions: undefined,
-        interruption: undefined,
-        ...(continuableStop ? {} : { loopState: undefined }),
-      }, session.runScope?.nextEventSeq)
+    ? await persistDurable(
+        session,
+        {
+          ...session.durable.state,
+          status: "succeeded",
+          ...(continuableStop ? { stopReason: continuableStop, leafId: session.currentLeafId } : {}),
+          pending: undefined,
+          pendingCalls: undefined,
+          nestedRuns: undefined,
+          stickyDecisions: undefined,
+          interruption: undefined,
+          ...(continuableStop ? {} : { loopState: undefined }),
+        },
+        session.runScope?.nextEventSeq,
+      )
     : undefined;
   const stopReason = ctx.loopFinishReason;
   const result = session.buildRunResult({

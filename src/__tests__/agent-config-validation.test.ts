@@ -87,7 +87,7 @@ describe("AgentConfig shape (plan 229 Task 3)", () => {
   });
 
   // Plan 266 Task 10: the messages named "Prism 1.0", a release that does not exist; 0.13.0 removed them
-  // (docs/migrate-to-0.13.md, "createAgent({ provider: ... })").
+  // (docs/migrate-to-0.13.md, the `AgentConfig.provider` removal).
   test("provider_removed_message_names_a_real_release", async () => {
     for (const field of ["store", "provider", "providerSource"]) {
       await rejectsWith({ model, [field]: {} }, new RegExp(`AgentConfig\\.${field} was removed in Prism 0\\.13\\.0; `));

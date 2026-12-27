@@ -152,7 +152,8 @@ export const BUILDER_CASES: readonly (readonly [string, (dialect: StoreDialect, 
   ["tool calls", (d, t) => toolCallQuery(d, t, { sessionId: "v-session", runId: "v-run", name: "v-name", limit: 2 }, MAX)],
   [
     "usage",
-    (d, t) => usageQuery(d, t, { sessionId: "v-session", runId: "v-run", scope: "provider_turn", turn: 3, attempt: 4, userId: "v-user" }, MAX),
+    (d, t) =>
+      usageQuery(d, t, { sessionId: "v-session", runId: "v-run", scope: "provider_turn", turn: 3, attempt: 4, userId: "v-user" }, MAX),
   ],
   ["retention policies", (d, t) => retentionPolicyQuery(d, t, { name: "v-name", cursor }, MAX)],
   ["migrations", (d, t) => migrationQuery(d, t, { name: "v-name", version: "v-version" }, MAX)],

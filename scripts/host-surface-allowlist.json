@@ -113,6 +113,12 @@
     "StructuredOutputOptions",
     "SubscribeOptions",
     "SuspendedRunEntryData",
-    "assertSsrfAllowedUrl"
+    "assertSsrfAllowedUrl",
+    "CredentialUnavailableError",
+    "Secret",
+    "RunLimitError",
+    "SessionLimitError",
+    "SessionNotFoundError",
+    "createContainedPathResolver"
   ]
 }
