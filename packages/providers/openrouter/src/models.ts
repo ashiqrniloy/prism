@@ -1,4 +1,4 @@
-import { redactSecrets, type ModelConfig } from "@arnilo/prism";
+import { type ModelConfig, redactSecrets, trimTrailingSlashes } from "@arnilo/prism";
 import { readBoundedResponseJson, readBoundedResponseText, type SecretSource } from "@arnilo/prism/provider-kit";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -90,7 +90,7 @@ export interface ListOpenRouterModelsOptions {
 export async function listOpenRouterModels(options: ListOpenRouterModelsOptions = {}): Promise<ModelConfig[]> {
   const provider = options.provider ?? "openrouter";
   const token = await options.apiKey?.();
-  const response = await (options.fetch ?? fetch)(`${(options.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL).replace(/\/+$/, "")}/models`, {
+  const response = await (options.fetch ?? fetch)(`${trimTrailingSlashes(options.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL)}/models`, {
     method: "GET",
     headers: token ? { authorization: `Bearer ${token}` } : {},
     signal: options.signal,

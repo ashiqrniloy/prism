@@ -19,7 +19,7 @@ jobs:
     environment: sandbox-browser
     # Supported Linux runner: ubuntu-latest ships Docker Engine (protected Docker
     # matrix) and unshare/netns (native T9 capability evidence). No self-hosted runner.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.PRISM_SANDBOX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,26 +34,31 @@ jobs:
         run: bun run build:core
       - name: network-free adversarial eval fixtures
         run: |
-          bun --cwd packages/tools/coding test --timeout=0 src --test-name-pattern "adversarial"
-          bun --cwd packages/tools/browser test --timeout=0 src --test-name-pattern "adversarial"
+          bun test --timeout=0 packages/tools/coding/src/agent/__tests__/eval-fixtures.test.ts --test-name-pattern "adversarial"
+          bun test --timeout=0 packages/tools/browser/src/__tests__/eval-fixtures.test.ts --test-name-pattern "adversarial"
       - name: sandbox isolation + egress denial legs (network-free)
         run: |
-          bun --cwd packages/tools/coding test --timeout=0 src --test-name-pattern "egress|dns pin"
-          bun --cwd packages/tools/browser test --timeout=0 src --test-name-pattern "browser Task 6 policy"
+          bun test --timeout=0 packages/tools/coding/src/security/__tests__/egress.test.ts --test-name-pattern "egress|dns pin"
+          bun test --timeout=0 packages/tools/browser/src/__tests__/policy.test.ts --test-name-pattern "browser Task 6 policy"
       - name: protected Docker sandbox matrix
         if: ${{ vars.PRISM_TEST_DOCKER_IMAGE != '' }}
         timeout-minutes: 5
         env:
           PRISM_TEST_DOCKER_SANDBOX: "1"
-          PRISM_TEST_DOCKER_BIN: /usr/bin/docker
+          PRISM_TEST_DOCKER_BIN: ${{ vars.PRISM_TEST_DOCKER_BIN || '/usr/bin/docker' }}
           PRISM_TEST_DOCKER_IMAGE: ${{ vars.PRISM_TEST_DOCKER_IMAGE }}
           PRISM_TEST_DOCKER_USER: ${{ vars.PRISM_TEST_DOCKER_USER }}
-        run: bun --cwd packages/tools/coding test --timeout=0 src --test-name-pattern "protected Docker"
+        run: bun test --timeout=0 packages/tools/coding/src/security/__tests__/docker-sandbox.test.ts --test-name-pattern "protected Docker"
+      - name: allow unprivileged user namespaces for native netns evidence
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: native sandbox capability evidence (plan 020 Task 5)
         timeout-minutes: 5
         run: |
           set +e
-          out=$(bun --cwd packages/tools/coding test --timeout=0 src --test-name-pattern "T9: native reports truthful capabilities" 2>&1)
+          out=$(bun test --timeout=0 packages/tools/coding/src/security/__tests__/native-sandbox.test.ts --test-name-pattern "T9: native reports truthful capabilities" 2>&1)
           rc=$?
           set -e
           printf '%s' "$out" | grep "T9: native reports truthful capabilities" | tail -5
@@ -90,15 +95,13 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('node_modules/playwright-core/package.json') }}
       - name: install Playwright chromium (host-pinned)
         if: ${{ vars.PRISM_ENABLE_PLAYWRIGHT_GATE == '1' }}
-        run: bunx --no-install playwright-core install chromium
+        run: bunx --no-install playwright-core install --with-deps chromium
       - name: protected Playwright browser matrix
         if: ${{ vars.PRISM_ENABLE_PLAYWRIGHT_GATE == '1' }}
         timeout-minutes: 5
         env:
           PRISM_LIVE_PLAYWRIGHT: "1"
-        # `bun --cwd <subpath> test` would run the bundle's whole "test" script, where other files replace playwright-core.
-        working-directory: packages/tools
-        run: bun test --timeout=0 ./browser/src/__tests__/live.test.ts ./browser/src/__tests__/live-egress.test.ts ./browser/src/__tests__/live-sessions.test.ts
+        run: bun test --timeout=0 packages/tools/browser/src/__tests__/live.test.ts packages/tools/browser/src/__tests__/live-egress.test.ts packages/tools/browser/src/__tests__/live-sessions.test.ts
       - name: protected Obscura binary leg (plan 039)
         if: ${{ vars.PRISM_ENABLE_OBSCURA_GATE == '1' }}
         timeout-minutes: 5
@@ -106,8 +109,8 @@ jobs:
           PRISM_LIVE_OBSCURA: "1"
           PRISM_OBSCURA_BIN: ${{ vars.PRISM_OBSCURA_BIN }}
         run: |
-          bun --cwd packages/tools/web test --timeout=0 src --test-name-pattern "hostile|oversize|garbage|loopback|insecure"
-          bun --cwd packages/tools/web test --timeout=0 src/__tests__/live.test.ts src/obscura/__tests__/live.test.ts
+          bun test --timeout=0 packages/tools/web/src/__tests__/crawl.test.ts packages/tools/web/src/__tests__/egress.test.ts packages/tools/web/src/__tests__/native-fetch.test.ts packages/tools/web/src/__tests__/package.test.ts packages/tools/web/src/__tests__/searxng.test.ts packages/tools/web/src/obscura/__tests__/cdp.test.ts packages/tools/web/src/obscura/__tests__/cli.test.ts packages/tools/web/src/obscura/__tests__/mcp.test.ts packages/tools/web/src/obscura/__tests__/process.test.ts packages/tools/web/src/obscura/__tests__/ssrf.test.ts packages/tools/web/src/obscura/__tests__/web.test.ts
+          bun test --timeout=0 packages/tools/web/src/__tests__/live.test.ts packages/tools/web/src/obscura/__tests__/live.test.ts
       - name: protected self-hosted draw.io leg (plan 053 Task 4)
         if: ${{ vars.PRISM_ENABLE_DRAWIO_GATE == '1' }}
         timeout-minutes: 5

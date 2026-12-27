@@ -16,7 +16,12 @@ export interface ToolNameMap {
 }
 
 function safeBase(name: string): string {
-  const base = name.replace(/[^a-zA-Z0-9_-]/g, "_").replace(/^_+|_+$/g, "") || "tool";
+  let base = name.replace(/[^a-zA-Z0-9_-]/g, "_");
+  let start = 0;
+  while (start < base.length && base[start] === "_") start += 1;
+  let end = base.length;
+  while (end > start && base[end - 1] === "_") end -= 1;
+  base = base.slice(start, end) || "tool";
   return base.length > 56 ? base.slice(0, 56) : base;
 }
 

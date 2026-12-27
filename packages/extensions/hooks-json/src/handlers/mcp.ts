@@ -31,17 +31,30 @@ export function templateScope(input: HookHandlerInput): Record<string, unknown> 
   };
 }
 
-const TEMPLATE = /\$\{([^}]+)\}/g;
+function substituteString(value: string, scope: Readonly<Record<string, unknown>>, path: string): string {
+  let out = "";
+  let cursor = 0;
+  for (;;) {
+    const start = value.indexOf("${", cursor);
+    if (start < 0) return out + value.slice(cursor);
+    const end = value.indexOf("}", start + 2);
+    if (end < 0) return out + value.slice(cursor);
+    if (end === start + 2) {
+      out += value.slice(cursor, start + 3);
+      cursor = start + 3;
+      continue;
+    }
+    const expression = value.slice(start + 2, end).trim();
+    const resolved = resolvePath(scope, expression);
+    if (resolved === undefined) throw new Error(`${path}: unknown template field \${${expression}}`);
+    out += value.slice(cursor, start) + (typeof resolved === "string" ? resolved : JSON.stringify(resolved));
+    cursor = end + 1;
+  }
+}
 
 /** Substitute `${field.path}` in a value tree; an unknown field is an error, never an empty string. */
 export function substituteTemplates(value: unknown, scope: Readonly<Record<string, unknown>>, path = "input"): unknown {
-  if (typeof value === "string") {
-    return value.replace(TEMPLATE, (_match, expression: string) => {
-      const resolved = resolvePath(scope, expression.trim());
-      if (resolved === undefined) throw new Error(`${path}: unknown template field \${${expression.trim()}}`);
-      return typeof resolved === "string" ? resolved : JSON.stringify(resolved);
-    });
-  }
+  if (typeof value === "string") return substituteString(value, scope, path);
   if (Array.isArray(value)) return value.map((item, index) => substituteTemplates(item, scope, `${path}[${index}]`));
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};

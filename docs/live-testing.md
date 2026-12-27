@@ -11,7 +11,7 @@ credentials skip suites; secrets stay out of the repo, logs and reports.
 
 - Before a release: prove every public export subpath still works over a real wire or real process, not just against fakes.
 - After adding a provider or protocol adapter: add a live suite, register it in `scripts/live-matrix.json`, and the coverage gate + doc-check keep the docs honest.
-- In CI: scheduled canaries probe deployed endpoints; strict mode is available for release gates.
+- In CI: the dispatch-only `live-canaries` workflow probes owner-configured deployed endpoints (scheduled runs are paused by D8 until credentials exist); strict mode is available for release gates.
 
 ## Coverage definition (what "100%" means)
 
@@ -112,7 +112,7 @@ Set only the rows you want to run; everything else skips. Least-privilege scope 
 
 ## Strict CI workflow
 
-The scheduled [`live-canaries` workflow](../.github/workflows/live-canaries.yml) (Tuesdays 05:43 UTC, plus `workflow_dispatch`) runs four restricted protocol canaries — provider, MCP, A2A, and Brave search — from a GitHub `live-canaries` environment, with every value supplied through repository secrets and a 15 s per-canary timeout. It runs `scripts/live-canary.mjs` (gated on `PRISM_LIVE_CANARIES=1`, which requires **all** canary credentials together so A2A never runs standalone) and uploads the status report as a workflow artifact. The full live matrix runs on a weekly schedule (and on demand) via the [`live-matrix` workflow](../.github/workflows/live-matrix.yml): strict-mode filtered run (default `providers/opencode-go`, the credentialed suites) with the report + e2e-coverage evidence uploaded as artifacts; operators also run it from a credentialed checkout with `npm run test:live`, optionally `PRISM_LIVE_STRICT=1` when gating a release.
+The [`live-canaries` workflow](../.github/workflows/live-canaries.yml) (manual `workflow_dispatch` only under D8 until the owner adds the canary endpoints/tokens) runs four restricted protocol canaries — provider, MCP, A2A, and Brave search — from a GitHub `live-canaries` environment, with every value supplied through repository secrets and a 15 s per-canary timeout. It runs `scripts/live-canary.mjs` (gated on `PRISM_LIVE_CANARIES=1`, which requires **all** canary credentials together so A2A never runs standalone) and uploads the status report as a workflow artifact. The full live matrix runs on demand via the [`live-matrix` workflow](../.github/workflows/live-matrix.yml) (scheduled runs paused under D8 until `OPENCODE_GO_API_KEY` is provisioned): strict-mode filtered run (default `providers/opencode-go`, the credentialed suites) with the report + e2e-coverage evidence uploaded as artifacts; operators also run it from a credentialed checkout with `bun run test:live`, optionally `PRISM_LIVE_STRICT=1` when gating a release.
 
 ## Security and performance notes
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseSkillFile, type Skill } from "@arnilo/prism";
+import { parseSkillFile, type Skill, trimTrailingSlashes } from "@arnilo/prism";
 
 export const WORK_SKILL_NAMES = ["docx", "xlsx", "powerpoint", "pdf"] as const;
 export type WorkSkillName = (typeof WORK_SKILL_NAMES)[number];
@@ -39,7 +39,7 @@ const DEFAULT_VENDOR_ROOT = fileURLToPath(new URL("../../vendor/hermes-agent", i
 /** The four vendored office skills, each declaring `requiresTools: work_exec`, so a request without the sandbox tool hides them. */
 export function loadWorkSkills(options: LoadWorkSkillsOptions = {}): Skill[] {
   const root = options.vendorRoot ?? DEFAULT_VENDOR_ROOT;
-  const skillsRoot = (options.skillsRoot ?? DEFAULT_WORK_SKILLS_ROOT).replace(/\/+$/, "");
+  const skillsRoot = trimTrailingSlashes(options.skillsRoot ?? DEFAULT_WORK_SKILLS_ROOT);
   if (!skillsRoot.startsWith("/")) throw new Error("work skillsRoot must be an absolute sandbox path");
   return WORK_SKILL_NAMES.map((name) => loadOne(root, name, skillsRoot));
 }

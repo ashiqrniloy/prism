@@ -9,9 +9,12 @@
  */
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
-  lstatSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -159,11 +162,16 @@ function diskHash(rootReal: string, skillRel: string, stamp: Stamp): string | un
   const files: SkillFile[] = [];
   for (const path of stamp.files) {
     const file = contain(rootReal, `${skillRel}/${path}`, "nofollow");
+    let handle: number | undefined;
     try {
-      if (!lstatSync(file).isFile()) return undefined;
-      files.push({ path, bytes: readFileSync(file) });
+      handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const info = fstatSync(handle);
+      if (!info.isFile()) return undefined;
+      files.push({ path, bytes: readFileSync(handle) });
     } catch {
       return undefined;
+    } finally {
+      if (handle !== undefined) closeSync(handle);
     }
   }
   return hashFiles(files);

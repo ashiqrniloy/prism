@@ -32,7 +32,7 @@ export const NEW_LINE_VERSION = "0.13.0";
 
 /** `@scope/name` -> `@scope%2fname`, the packument path npm builds from `npa().escapedName`. */
 export function escapedName(name) {
-  return name.replace("/", "%2f");
+  return name.replaceAll("/", "%2f");
 }
 
 /**

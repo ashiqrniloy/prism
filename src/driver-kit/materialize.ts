@@ -284,14 +284,19 @@ async function copyTree(fs: MaterializeFs, from: string, to: RunDirectory, rel: 
     if (entry.isDirectory()) await copyTree(fs, src, to, dest, budget);
     else if (entry.isFile()) {
       if (++budget.n > MAX_FILES) bad(`skill "${budget.skill}" has too many resource files`);
-      const stat = await fs.lstat(src);
-      if (!stat.isFile()) continue;
-      // The size is checked before the read, and again after it in case the file grew.
-      overBytes(budget, stat.size, dest);
-      const bytes = (await fs.readFile(src)) as Uint8Array;
-      overBytes(budget, bytes.byteLength, dest);
-      budget.bytes += bytes.byteLength;
-      await to.writeFile(dest, bytes, { mode: stat.mode & 0o100 ? 0o700 : 0o600 });
+      const handle = await fs.open(src, "r");
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) continue;
+        // The size is checked before the read, and again after it in case the file grew.
+        overBytes(budget, stat.size, dest);
+        const bytes = (await handle.readFile()) as Uint8Array;
+        overBytes(budget, bytes.byteLength, dest);
+        budget.bytes += bytes.byteLength;
+        await to.writeFile(dest, bytes, { mode: stat.mode & 0o100 ? 0o700 : 0o600 });
+      } finally {
+        await handle.close();
+      }
     }
   }
 }

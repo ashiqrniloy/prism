@@ -186,6 +186,36 @@ describe("patchDocument", () => {
     );
   });
 
+  it("rejects non-integer table and sheet coordinates before assignment", () => {
+    const docBefore = structuredClone(baseDoc);
+    const sheetBefore = structuredClone(baseSheet);
+    for (const target of [
+      { table: { block: 2, row: "__proto__", column: 0 } },
+      { table: { block: 2, row: 0, column: "__proto__" } },
+      { table: { block: "0", row: 0, column: 0 } },
+      { table: { block: 2, row: 0, column: -1 } },
+    ]) {
+      assert.throws(
+        () => patchDocument(baseDoc, [{ op: "set", target: target as never, value: "x" }]),
+        (err: unknown) => err instanceof DocumentsValidationError,
+      );
+    }
+    for (const target of [
+      { cell: { sheet: 0, row: "__proto__", column: 1 } },
+      { cell: { sheet: 0, row: 1, column: "constructor" } },
+      { cell: { sheet: "0", row: 1, column: 1 } },
+      { cell: { sheet: 0, row: 1, column: 1.5 } },
+    ]) {
+      assert.throws(
+        () => patchDocument(baseSheet, [{ op: "set", target: target as never, value: 1 }]),
+        (err: unknown) => err instanceof DocumentsValidationError,
+      );
+    }
+    assert.deepEqual(baseDoc, docBefore);
+    assert.deepEqual(baseSheet, sheetBefore);
+    assert.equal((Object.prototype as Record<string, unknown>).polluted, undefined);
+  });
+
   it("rejects metadata set with __proto__ key before mutation", () => {
     const before = structuredClone(baseDoc);
     assert.throws(

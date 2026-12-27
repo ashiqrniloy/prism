@@ -6,7 +6,7 @@
  * Nothing here prints the token, the account email, or a poll body. Only the code and the allowed
  * verification URL reach the host UI.
  */
-import type { AuthContext, AuthMethod, Secret } from "@arnilo/prism";
+import { type AuthContext, type AuthMethod, type Secret, trimTrailingSlashes } from "@arnilo/prism";
 import { isRecord, nonEmptyString, readBoundedResponseJson } from "@arnilo/prism/provider-kit";
 
 /** The `AuthMethod` id a host uses to find this login. */
@@ -225,7 +225,7 @@ async function chooseOrganization(profile: DeviceProfile, ctx: AuthContext): Pro
 async function login(config: KiloAuthConfig, ctx: AuthContext): Promise<void> {
   const credential = config.credential ?? KILO_DEFAULT_CREDENTIAL_REF;
   assertKiloWritableCredentialRef(credential);
-  const authBase = (config.authBase ?? KILO_AUTH_BASE_URL).replace(/\/+$/, "");
+  const authBase = trimTrailingSlashes(config.authBase ?? KILO_AUTH_BASE_URL);
   const doFetch = config.fetch ?? fetch;
   const now = config.now ?? Date.now;
   const sleep = config.sleep ?? defaultSleep;

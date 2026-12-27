@@ -460,7 +460,7 @@
       "package": "@arnilo/prism-tools/work",
       "status": "active",
       "source": "packages/tools/work/src/documents/__tests__/golden.test.ts",
-      "command": "bun test --timeout=0 dist/documents/__tests__/golden.test.js",
+      "command": "bun test --timeout=0 src/documents/__tests__/golden.test.ts",
       "cwd": "packages/tools/work",
       "requires": [
         "PRISM_TEST_LIBREOFFICE"
@@ -473,7 +473,7 @@
       "package": "@arnilo/prism-tools/work",
       "status": "active",
       "source": "packages/tools/work/src/diagrams/__tests__/drawio-live.test.ts",
-      "command": "bun test --timeout=0 dist/diagrams/__tests__/drawio-live.test.js",
+      "command": "bun test --timeout=0 src/diagrams/__tests__/drawio-live.test.ts",
       "cwd": "packages/tools/work",
       "requires": [],
       "requiresAny": [
@@ -533,7 +533,7 @@
       "package": "@arnilo/prism-tools/work",
       "status": "active",
       "source": "packages/tools/work/src/document-reader/__tests__/mistral-ocr-live.test.ts",
-      "command": "bun test --timeout=0 dist/document-reader/__tests__/mistral-ocr-live.test.js",
+      "command": "bun test --timeout=0 src/document-reader/__tests__/mistral-ocr-live.test.ts",
       "cwd": "packages/tools/work",
       "requires": [
         "PRISM_TEST_MISTRAL_API_KEY"

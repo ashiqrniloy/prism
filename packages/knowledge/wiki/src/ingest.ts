@@ -1,11 +1,12 @@
 import { Buffer as NodeBuffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { assertSsrfAllowedUrl, MediaContentError } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import { pdfParser } from "@arnilo/prism-knowledge/rag";
 import { MemoryLimitError, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import type { OntologySourceResult } from "./ontology/port.js";
-import { pdfParser } from "@arnilo/prism-knowledge/rag";
 import type {
   WikiExtensionOptions,
   WikiIngestFetch,
@@ -14,7 +15,6 @@ import type {
   WikiIngestResult,
   WikiStagedSource,
 } from "./types.js";
-import { ignore } from "@arnilo/prism/util";
 
 const DEFAULT_MAX_INPUT_BYTES = 32 * 1024 * 1024;
 const DEFAULT_MAX_EXTRACT_BYTES = 2 * 1024 * 1024;
@@ -107,9 +107,18 @@ export async function ingestImageBlock(
 ): Promise<{ type: "image"; mimeType: string; data: string; name: string } | undefined> {
   if (!staged.mediaType?.startsWith("image/")) return undefined;
   const abs = resolve(stageRoot, staged.sourcePath);
-  const info = await stat(abs).catch(ignore("an unreadable staged image is just not inlined"));
-  if (!info || info.size > IMAGE_INLINE_BYTES) return undefined;
-  return { type: "image", mimeType: staged.mediaType, data: (await readFile(abs)).toString("base64"), name: staged.id };
+  const handle = await open(abs, "r").catch(ignore("an unreadable staged image is just not inlined"));
+  if (handle === undefined) return undefined;
+  try {
+    const info = await handle.stat();
+    if (info.size > IMAGE_INLINE_BYTES) return undefined;
+    const data = await handle.readFile();
+    return { type: "image", mimeType: staged.mediaType, data: data.toString("base64"), name: staged.id };
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
+  }
 }
 
 function utcStamp(iso: string): string {

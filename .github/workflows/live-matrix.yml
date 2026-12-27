@@ -1,9 +1,8 @@
 name: live-matrix
 
+# D8 (2026-12-28): dispatch-only until OPENCODE_GO_API_KEY is provisioned with a spending cap.
+# Manual dispatch keeps the strict filter (default providers/opencode-go) and fails closed without the key.
 on:
-  schedule:
-    # Thursdays 06:17 UTC, after the Tuesday canaries; keeps cost bounded.
-    - cron: "17 6 * * 4"
   workflow_dispatch:
     inputs:
       filter:

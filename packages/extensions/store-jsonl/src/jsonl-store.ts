@@ -1,4 +1,5 @@
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, truncate, unlink, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, truncate, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
   assertSessionLinkFilter,
@@ -21,10 +22,10 @@ import {
   type SessionQueryLimits,
   type SessionStore,
   type SessionSummary,
-  UnsupportedStoreCapabilityError,
   sessionLinksMatch,
   sessionLinksOf,
   summaryLinkFields,
+  UnsupportedStoreCapabilityError,
   validateSessionAppendBatch,
 } from "@arnilo/prism";
 import { errorMessage, ignore, isRecord } from "@arnilo/prism/util";
@@ -46,6 +47,23 @@ const RESULTS_DIR_SUFFIX = ".results";
 /** A ref can come from a model and its hex part becomes a file name, so no other shape reaches a path. */
 const TOOL_RESULT_REF_PATTERN = /^prism-result:([0-9a-f]{32})$/;
 const OWNERSHIP_KEYS = ["tenantId", "accountId", "userId"] as const;
+
+/** Write a sibling temp file with an unpredictable name and exclusive create, then rename into place. */
+async function writeAtomicFile(path: string, data: string | Uint8Array, mode: number): Promise<void> {
+  const temp = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temp, "wx", mode);
+    await handle.writeFile(data);
+    await handle.close();
+    handle = undefined;
+    await rename(temp, path);
+  } catch (error) {
+    if (handle !== undefined) await handle.close().catch(() => undefined);
+    await unlink(temp).catch(() => undefined);
+    throw error;
+  }
+}
 
 /**
  * A JSONL store failure that names its code. `invalid_session_id` is the fail-closed path guard;
@@ -257,28 +275,25 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
    */
   async function readSession(sessionId: string, refresh = false): Promise<SessionFileState | undefined> {
     const path = sessionPath(dir, sessionId);
+    let text: string;
     let size: number;
     let mtimeMs: number;
     try {
-      const info = await stat(path);
-      size = info.size;
-      mtimeMs = info.mtimeMs;
-    } catch (error) {
-      if (isNodeErrorCode(error, "ENOENT")) {
-        forgetSession(sessionId);
-        return undefined;
+      const handle = await open(path, "r");
+      try {
+        const info = await handle.stat();
+        size = info.size;
+        mtimeMs = info.mtimeMs;
+        const cached = cache.get(sessionId);
+        if (!refresh && cached && cached.size === size && cached.mtimeMs === mtimeMs) {
+          cache.delete(sessionId);
+          cache.set(sessionId, cached);
+          return cached;
+        }
+        text = await handle.readFile("utf8");
+      } finally {
+        await handle.close();
       }
-      throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
-    }
-    const cached = cache.get(sessionId);
-    if (!refresh && cached && cached.size === size && cached.mtimeMs === mtimeMs) {
-      cache.delete(sessionId);
-      cache.set(sessionId, cached);
-      return cached;
-    }
-    let text: string;
-    try {
-      text = await readFile(path, "utf8");
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT")) {
         forgetSession(sessionId);
@@ -433,10 +448,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   }
 
   async function persistIdempotencyKeys(): Promise<void> {
-    const path = join(dir, IDEMPOTENCY_FILE);
-    const temp = `${path}.tmp`;
-    await writeFile(temp, JSON.stringify([...idempotencySeen]), "utf8");
-    await rename(temp, path);
+    await writeAtomicFile(join(dir, IDEMPOTENCY_FILE), JSON.stringify([...idempotencySeen]), 0o600);
   }
 
   const store: SessionStore = {
@@ -529,16 +541,8 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
         const lines = batchEntries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
         const parsed = parseJsonlSessionText(lines);
         warnFutureSchema(parsed.entries);
-        const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-        let info: Awaited<ReturnType<typeof stat>>;
-        try {
-          await writeFile(temp, `${before}${separator}${lines}`, "utf8");
-          info = await stat(temp);
-          await rename(temp, path);
-        } catch (error) {
-          await unlink(temp).catch(ignore("the write error is rethrown; removing the temp file is cleanup"));
-          throw error;
-        }
+        await writeAtomicFile(path, `${before}${separator}${lines}`, 0o600);
+        const info = await stat(path);
         // A later full parse supplies the original file's line numbers for malformed batch data.
         if (parsed.errors.length > 0) {
           forgetSession(batch.sessionId);
@@ -638,14 +642,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
         // The session file's mode, so a result is never more readable than the transcript it came from.
         const mode = (await stat(session)).mode & 0o777;
         await mkdir(join(dir, `${sessionId}${RESULTS_DIR_SUFFIX}`), { recursive: true });
-        const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-        try {
-          await writeFile(temp, body, { encoding: "utf8", mode });
-          await rename(temp, path);
-        } catch (error) {
-          await rm(temp, { force: true }).catch(ignore("the write error is rethrown; removing the temp file is cleanup"));
-          throw error;
-        }
+        await writeAtomicFile(path, body, mode);
       });
     },
     async readToolResult({ ref, sessionId, ownership }) {

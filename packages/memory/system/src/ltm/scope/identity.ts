@@ -29,12 +29,14 @@ export function projectResourceId(identity: Pick<ProjectIdentity, "slug" | "id8"
 
 /** Lowercase hyphenated repository name, `[a-z0-9-]` only, at most 40 characters. */
 export function projectSlug(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, SLUG_CAP)
-    .replace(/-+$/g, "");
+  const raw = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  while (start < raw.length && raw[start] === "-") start += 1;
+  let slug = raw.slice(start);
+  if (slug.length > SLUG_CAP) slug = slug.slice(0, SLUG_CAP);
+  let end = slug.length;
+  while (end > 0 && slug[end - 1] === "-") end -= 1;
+  slug = slug.slice(0, end);
   return slug.length > 0 ? slug : "project";
 }
 
@@ -58,10 +60,13 @@ export function normalizeRemote(raw: string): string {
 }
 
 function stripGit(value: string): string {
-  return value
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "")
-    .replace(/^\/+/, "");
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 47) start += 1;
+  let end = value.length;
+  while (end > start && value.charCodeAt(end - 1) === 47) end -= 1;
+  let cleaned = value.slice(start, end);
+  if (cleaned.toLowerCase().endsWith(".git")) cleaned = cleaned.slice(0, -4);
+  return cleaned;
 }
 
 function remoteName(normalized: string): string {
@@ -103,11 +108,25 @@ function findGitDir(start: string): { gitDir: string; top: string } | undefined 
   let current = start;
   for (;;) {
     const candidate = join(current, ".git");
-    const isDirectory = existsSync(candidate) && statSync(candidate).isDirectory();
-    if (isDirectory) {
-      if (existsSync(join(candidate, "HEAD")) || existsSync(join(candidate, "config"))) return { gitDir: candidate, top: current };
-    } else if (existsSync(candidate)) {
-      const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(candidate, "utf8"));
+    let raw: string | undefined;
+    try {
+      raw = readFileSync(candidate, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EISDIR") {
+        try {
+          if (existsSync(join(candidate, "HEAD")) || existsSync(join(candidate, "config"))) {
+            return { gitDir: candidate, top: current };
+          }
+        } catch {
+          // treat an unreadable .git directory as no repository
+        }
+      } else if (code !== "ENOENT" && code !== "ENOTDIR") {
+        return undefined;
+      }
+    }
+    if (raw !== undefined) {
+      const match = /^gitdir:\s*(.+)$/m.exec(raw);
       if (match) {
         const target = match[1]!.trim();
         return { gitDir: isAbsolute(target) ? target : resolve(current, target), top: current };

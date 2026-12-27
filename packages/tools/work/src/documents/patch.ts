@@ -153,7 +153,7 @@ function applySetPatch(model: DocumentModel, patch: SetPatch): void {
     }
     const doc = model as DocModel;
     const { block: blockIdx, row, column } = target.table;
-    if (blockIdx < 0 || blockIdx >= doc.blocks.length) {
+    if (!Number.isSafeInteger(blockIdx) || blockIdx < 0 || blockIdx >= doc.blocks.length) {
       throw new DocumentsValidationError(`table target block index ${blockIdx} out of bounds`);
     }
     const block = doc.blocks[blockIdx];
@@ -161,14 +161,18 @@ function applySetPatch(model: DocumentModel, patch: SetPatch): void {
       throw new DocumentsValidationError(`block at index ${blockIdx} is not a table`);
     }
     const cells = block.cells as CellValue[][];
-    if (row < 0 || row >= cells.length) {
+    if (!Number.isSafeInteger(row) || row < 0 || row >= cells.length) {
       throw new DocumentsValidationError(`table row index ${row} out of bounds`);
     }
-    if (column < 0 || column >= cells[row].length) {
+    const rowCells = cells[row];
+    if (!Array.isArray(rowCells)) {
+      throw new DocumentsValidationError(`table row index ${row} is not a row`);
+    }
+    if (!Number.isSafeInteger(column) || column < 0 || column >= rowCells.length) {
       throw new DocumentsValidationError(`table column index ${column} out of bounds`);
     }
     const cellVal = (patch.cell !== undefined ? patch.cell : patch.value) as CellValue;
-    cells[row][column] = cellVal;
+    rowCells.splice(column, 1, cellVal);
     return;
   }
 
@@ -178,19 +182,23 @@ function applySetPatch(model: DocumentModel, patch: SetPatch): void {
     }
     const sheetModel = model as SheetModel;
     const { sheet: sheetIdx, row, column } = target.cell;
-    if (sheetIdx < 0 || sheetIdx >= sheetModel.sheets.length) {
+    if (!Number.isSafeInteger(sheetIdx) || sheetIdx < 0 || sheetIdx >= sheetModel.sheets.length) {
       throw new DocumentsValidationError(`sheet index ${sheetIdx} out of bounds`);
     }
     const sheet = sheetModel.sheets[sheetIdx];
     const cells = sheet.cells as CellValue[][];
-    if (row < 0 || row >= cells.length) {
+    if (!Number.isSafeInteger(row) || row < 0 || row >= cells.length) {
       throw new DocumentsValidationError(`sheet row index ${row} out of bounds`);
     }
-    if (column < 0 || column >= cells[row].length) {
+    const rowCells = cells[row];
+    if (!Array.isArray(rowCells)) {
+      throw new DocumentsValidationError(`sheet row index ${row} is not a row`);
+    }
+    if (!Number.isSafeInteger(column) || column < 0 || column >= rowCells.length) {
       throw new DocumentsValidationError(`sheet column index ${column} out of bounds`);
     }
     const cellVal = (patch.cell !== undefined ? patch.cell : patch.value) as CellValue;
-    cells[row][column] = cellVal;
+    rowCells.splice(column, 1, cellVal);
     return;
   }
 

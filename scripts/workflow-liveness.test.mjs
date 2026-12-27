@@ -651,3 +651,29 @@ test("ci_verify_runs_sdk_ready_steps: pull-request CI runs every sdk:ready step"
     );
   }
 });
+
+test("d8_scheduled_ci: only sandbox-browser keeps a schedule; credentialed scheduled workflows are dispatch-only", () => {
+  const docs = readFileSync(join(ROOT, "docs", "release.md"), "utf8");
+  assert.match(docs, /### Scheduled CI \(D8, 2026-12-28\)/);
+  for (const file of ["live-canaries.yml", "live-matrix.yml", "coding-journey.yml"]) {
+    const text = readFileSync(join(WORKFLOWS, file), "utf8");
+    assert.doesNotMatch(text, /^ {2}schedule:/m, `${file} must stay dispatch-only under D8 until its owner prerequisites exist`);
+    assert.match(text, /^ {2}workflow_dispatch:/m, `${file} must stay manually dispatchable`);
+    assert.ok(docs.includes(`\`${file}\``), `docs/release.md must document D8 for ${file}`);
+  }
+  const sandbox = readFileSync(join(WORKFLOWS, "sandbox-browser.yml"), "utf8");
+  assert.match(sandbox, /^ {2}schedule:/m, "sandbox-browser must keep its schedule");
+  assert.match(sandbox, /runs-on: \$\{\{ vars\.PRISM_SANDBOX_RUNNER \|\| 'ubuntu-latest' \}\}/);
+  assert.match(sandbox, /PRISM_TEST_DOCKER_IMAGE/);
+  assert.match(sandbox, /PRISM_ENABLE_PLAYWRIGHT_GATE == '1'/);
+  assert.match(sandbox, /packages\/tools\/coding\/src\/security\/__tests__\/docker-sandbox\.test\.ts/);
+  assert.doesNotMatch(sandbox, /bun --cwd packages\/tools/, "sandbox-browser must run explicit test files, not whole tool suites");
+});
+
+test("live_matrix_commands_target_live_sources", () => {
+  const matrix = JSON.parse(readFileSync(join(ROOT, "scripts", "live-matrix.json"), "utf8"));
+  for (const suite of matrix.suites.filter((entry) => entry.status === "active")) {
+    assert.ok(existsSync(join(ROOT, suite.source)), `${suite.id} source does not exist: ${suite.source}`);
+    assert.doesNotMatch(suite.command, /(^|\s)dist\//, `${suite.id} command must target TypeScript source, not dist/`);
+  }
+});

@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { PackageAPI, TrustPolicy } from "@arnilo/prism";
 import { isTrusted, parseSkillFile } from "@arnilo/prism";
@@ -88,18 +88,24 @@ export async function registerDiscoveredSkills(
           prism.status.note("warn", `skipped skill ${candidate}: outside trusted roots`);
           continue;
         }
-        const info = await stat(path);
-        if (!info.isFile()) continue;
-        // The agent's resolved ceiling, read-only (plan 239 Task 4).
-        const maxBytes = prism.ceilings.skillInstructionBytes;
-        if (info.size > maxBytes) {
-          prism.status.note("warn", `skipped skill ${candidate}: file exceeds ${maxBytes} bytes`);
-          continue;
-        }
-        const text = await readFile(path, "utf8");
-        if (Buffer.byteLength(text, "utf8") > maxBytes) {
-          prism.status.note("warn", `skipped skill ${candidate}: file exceeds ${maxBytes} bytes`);
-          continue;
+        const handle = await open(path, "r");
+        let text: string;
+        try {
+          const info = await handle.stat();
+          if (!info.isFile()) continue;
+          // The agent's resolved ceiling, read-only (plan 239 Task 4).
+          const maxBytes = prism.ceilings.skillInstructionBytes;
+          if (info.size > maxBytes) {
+            prism.status.note("warn", `skipped skill ${candidate}: file exceeds ${maxBytes} bytes`);
+            continue;
+          }
+          text = await handle.readFile("utf8");
+          if (Buffer.byteLength(text, "utf8") > maxBytes) {
+            prism.status.note("warn", `skipped skill ${candidate}: file exceeds ${maxBytes} bytes`);
+            continue;
+          }
+        } finally {
+          await handle.close();
         }
         const skill = parseSkillFile(text, path);
         const earlier = seenSkills.get(skill.name);

@@ -12,8 +12,8 @@
  * Registrations are active once the package loads. No extension kernel.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { closeSync, fstatSync, openSync, readFileSync, type Stats } from "node:fs";
+import { open } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { JsonObject, Message, PackageAPI, RunEndPayload, ToolCallDecision, ToolResult } from "@arnilo/prism";
@@ -144,21 +144,34 @@ function pinnedFileSize(
 function workspaceFileBytes(entry: string, cwd: string, handler: CommandHookHandler): Uint8Array | undefined {
   const path = workspaceEntryPath(entry, cwd);
   if (path === undefined) return undefined;
-  let info: ReturnType<typeof statSync> | undefined;
+  let handle: number | undefined;
+  let info: Stats | undefined;
   try {
-    info = statSync(path);
+    handle = openSync(path, "r");
+    info = fstatSync(handle);
   } catch (error) {
     info = ignore("an argv entry that is not a readable file is not pinned")(error);
   }
-  return pinnedFileSize(info, entry, handler) === undefined ? undefined : readFileSync(path);
+  if (handle === undefined) return undefined;
+  try {
+    return pinnedFileSize(info, entry, handler) === undefined ? undefined : readFileSync(handle);
+  } finally {
+    closeSync(handle);
+  }
 }
 
 /** {@link workspaceFileBytes} without blocking the event loop: the per-spawn re-check. */
 async function workspaceFileBytesAsync(entry: string, cwd: string, handler: CommandHookHandler): Promise<Uint8Array | undefined> {
   const path = workspaceEntryPath(entry, cwd);
   if (path === undefined) return undefined;
-  const info = await stat(path).catch(ignore("an argv entry that is not a readable file is not pinned"));
-  return pinnedFileSize(info, entry, handler) === undefined ? undefined : await readFile(path);
+  const handle = await open(path, "r").catch(ignore("an argv entry that is not a readable file is not pinned"));
+  if (handle === undefined) return undefined;
+  try {
+    const info = await handle.stat().catch(ignore("an argv entry that is not a readable file is not pinned"));
+    return pinnedFileSize(info, entry, handler) === undefined ? undefined : await handle.readFile();
+  } finally {
+    await handle.close();
+  }
 }
 
 function pinDigest(algorithm: string, argv: readonly string[], files: readonly (readonly [number, string])[]): string {

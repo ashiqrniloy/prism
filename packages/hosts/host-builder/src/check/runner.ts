@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactSecrets } from "@arnilo/prism";
@@ -152,8 +152,10 @@ export async function runCheck<T>(options: RunCheckOptions): Promise<CheckOutcom
       };
 
     let raw: string | undefined;
+    let handle: number | undefined;
     try {
-      if (statSync(resultFile).size > MAX_CHECK_OUTPUT_BYTES) {
+      handle = openSync(resultFile, "r");
+      if (fstatSync(handle).size > MAX_CHECK_OUTPUT_BYTES) {
         return {
           ok: false,
           error: { message: `The check result is larger than ${MAX_CHECK_OUTPUT_BYTES} bytes and was dropped.` },
@@ -161,9 +163,11 @@ export async function runCheck<T>(options: RunCheckOptions): Promise<CheckOutcom
           truncated: true,
         };
       }
-      raw = readFileSync(resultFile, "utf8");
+      raw = readFileSync(handle, "utf8");
     } catch {
       raw = undefined;
+    } finally {
+      if (handle !== undefined) closeSync(handle);
     }
     if (raw === undefined) {
       const detail = tail(Buffer.concat(err).toString("utf8") || Buffer.concat(out).toString("utf8"), secrets);

@@ -4,6 +4,8 @@
 // no test runner.
 
 import { randomUUID } from "node:crypto";
+import { createSessionIndex } from "../agent/sessions.js";
+import { createAgent } from "../agent-session/create-agent.js";
 import {
   HARD_MAX_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_QUERY_BYTES,
@@ -12,16 +14,14 @@ import {
   resolveSessionSearchQuery,
   SESSION_LINKS_DATA_KEY,
   SESSION_TITLE_METADATA_KEY,
-  SessionNotFoundError,
   type SessionEntry,
   type SessionLinks,
+  SessionNotFoundError,
   type SessionQueryLimits,
   type SessionSearchKind,
   type SessionStore,
   type SessionStoreCapability,
 } from "../contracts.js";
-import { createSessionIndex } from "../agent/sessions.js";
-import { createAgent } from "../agent-session/create-agent.js";
 import { askEveryTool } from "../hooks/ask.js";
 import { providerDone, providerTextDelta, providerToolCall, toolCallContent } from "../models/events.js";
 import { providerPackage } from "../provider-kit/package.js";
@@ -119,7 +119,7 @@ export async function storeConformance(factory: StoreConformanceFactory, options
   const sessions = createSessionIndex(store);
   const title = "conformance title";
   const token = "zzconformancesearchtoken";
-  const suffix = Math.random().toString(36).slice(2, 10);
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
   const tenantA = `tenant-${suffix}-a`;
   const tenantB = `tenant-${suffix}-b`;
   const mine = `index-mine-${suffix}`;

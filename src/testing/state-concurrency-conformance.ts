@@ -3,6 +3,7 @@
 // awaits the conflicting op and then asserts state — never setTimeout/sleeps.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type {
   AgentEventRecord,
   AgentEventSource,
@@ -288,7 +289,7 @@ async function idempotencyRetryProbe(idempotency: StateConcurrencyIdempotencySto
  */
 async function tipRaceProbe(store: SessionStore): Promise<void> {
   assert.equal(store.tipCheck, true, "the tip race probe needs a store that declares tipCheck");
-  const sessionId = `tip-race-${Math.random().toString(36).slice(2, 10)}`;
+  const sessionId = `tip-race-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const timestamp = "2026-08-03T00:00:00.000Z";
   await store.append({ id: `${sessionId}-root`, sessionId, timestamp, kind: "label", label: "root" });
   const racers = await Promise.allSettled(

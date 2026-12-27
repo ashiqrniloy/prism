@@ -41,7 +41,15 @@ export async function resolveGitExclude(worktree: string, options: { fs?: GitExc
   });
   if (stat.isDirectory()) return join(dotGit, "info", "exclude");
   if (!stat.isFile()) notGit();
-  const gitdir = /^\s*gitdir:\s*(.+?)\s*$/m.exec((await fs.readFile(dotGit, "utf8")) as string)?.[1] ?? notGit();
+  const handle = await fs.open(dotGit, "r");
+  let text: string;
+  try {
+    if (!(await handle.stat()).isFile()) notGit();
+    text = await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+  const gitdir = /^\s*gitdir:\s*(.+?)\s*$/m.exec(text)?.[1] ?? notGit();
   const gitDir = resolve(dirname(dotGit), gitdir);
   await assertGitDir(fs, gitDir);
   try {

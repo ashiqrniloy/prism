@@ -174,9 +174,9 @@ One body per gate. `.github/workflows/` holds:
 | `integration-office.yml` | push to main, dispatch | the packed office golden round-trips |
 | `sandbox-browser.yml` | push to main, weekly, dispatch | the protected Docker/browser/egress matrix and the unused-code sweep |
 | `canary-providers.yml` | nightly, dispatch | one provider's live suite per matrix leg (default: the gating T1 providers) |
-| `live-canaries.yml` | weekly, dispatch | the four restricted live protocol canaries |
-| `live-matrix.yml` | weekly, dispatch | strict live suites; `memory-bench` and `context-rot` are manual-only memory-track tooling |
-| `coding-journey.yml` | weekly, dispatch | the protected real coding-agent journey |
+| `live-canaries.yml` | dispatch only (D8, owner credentials pending) | the four restricted live protocol canaries |
+| `live-matrix.yml` | dispatch only (D8, owner credentials pending) | strict live suites; `memory-bench` and `context-rot` are manual-only memory-track tooling |
+| `coding-journey.yml` | dispatch only (D8, owner credentials pending) | the protected real coding-agent journey |
 
 `release.yml` calls `security.yml` and `integration-postgres.yml` (`uses: ./.github/workflows/…`), so
 the CodeQL, supply-chain and Postgres bodies exist once. `scripts/workflow-liveness.test.mjs` holds the
@@ -184,6 +184,29 @@ CI-integrity checks: every workspace, script, action pin (SHA plus version comme
 credential-safe checkout and release tag condition, and that the `verify` job runs every `sdk:ready`
 step. No workflow names a version: `v*` is a lockstep cut and `@arnilo/<name>@<version>` an
 independent-line cut.
+
+### Scheduled CI (D8, 2026-12-28)
+
+D8 for 0.17.0: the only scheduled protected workflow is `sandbox-browser.yml`; the three
+credential-gated workflows (`live-canaries`, `live-matrix`, `coding-journey`) are dispatch-only until
+the owner provisions their secrets, endpoints and accounts. A workflow that cannot run is configured
+or turned off with a documented reason, never left permanently red; manual dispatch of the three
+still fails closed (blocked gate / missing configuration), never as a passing skip. Restore each
+schedule after its prerequisites are present:
+
+| Workflow | Prerequisite before restoring its schedule |
+| --- | --- |
+| `live-matrix.yml` | `OPENCODE_GO_API_KEY` in the `live-canaries` environment with a spending cap; the default strict filter is `providers/opencode-go` |
+| `live-canaries.yml` | `PRISM_CANARY_PROVIDER_URL` / `_API_KEY` / `_MODEL`, `PRISM_CANARY_MCP_URL` / `_TOKEN`, `PRISM_CANARY_A2A_URL` / `_TOKEN` and `PRISM_BRAVE_SEARCH_TOKEN` |
+| `coding-journey.yml` | provider key (`HYPER_API_KEY` or `PRISM_CODING_PROVIDER_API_KEY`), `PRISM_CODING_FORGE_TOKEN`, `PRISM_CODING_FORGE_REPOSITORY`, digest-pinned Docker image/user and Playwright |
+
+`sandbox-browser.yml` stays scheduled and needs no secrets. Its non-secret repository variables are
+`PRISM_SANDBOX_RUNNER` (optional, defaults to `ubuntu-latest`), `PRISM_TEST_DOCKER_IMAGE` (required,
+digest-pinned image), `PRISM_TEST_DOCKER_USER` (`10001:10001`) and `PRISM_ENABLE_PLAYWRIGHT_GATE=1`
+for the browser leg. The Docker, native netns and Playwright legs run as explicit test files; the
+native step lifts the hosted Ubuntu AppArmor user-namespace restriction when present. The protected
+release jobs are `release.yml`'s `verify`, `postgres-integration`, `office-validation` and
+`security-release`; only they gate `publish`.
 
 The `publish` job runs in the `npm-publish` environment; add required reviewers there to make a publish
 need an approval (the environment has no rules until the owner sets them). `.github` also holds

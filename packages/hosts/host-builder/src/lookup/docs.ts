@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { ignore } from "@arnilo/prism/util";
@@ -70,9 +70,14 @@ export function readInside(root: string, packageDir: string, file: string): stri
     const realFile = realpathSync(file);
     if (!realFile.startsWith(modules + sep) || !realPackage.startsWith(modules + sep)) return undefined;
     if (!realFile.startsWith(realPackage + sep)) return undefined;
-    const stat = statSync(realFile);
-    if (!stat.isFile() || stat.size > MAX_PAGE_BYTES) return undefined;
-    return readFileSync(realFile, "utf8");
+    const handle = openSync(realFile, "r");
+    try {
+      const stat = fstatSync(handle);
+      if (!stat.isFile() || stat.size > MAX_PAGE_BYTES) return undefined;
+      return readFileSync(handle, "utf8");
+    } finally {
+      closeSync(handle);
+    }
   } catch {
     return undefined;
   }

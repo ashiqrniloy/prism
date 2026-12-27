@@ -1,8 +1,8 @@
 name: live-canaries
 
+# D8 (2026-12-28): dispatch-only until the PRISM_CANARY_* endpoints and tokens are provisioned.
+# Manual dispatch stays fail-closed when any canary configuration is absent.
 on:
-  schedule:
-    - cron: "43 5 * * 2"
   workflow_dispatch:
 
 permissions:

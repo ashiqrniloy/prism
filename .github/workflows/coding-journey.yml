@@ -1,8 +1,8 @@
 name: coding-journey
 
+# D8 (2026-12-28): dispatch-only until the owner supplies a provider key, a forge token and a test repository.
+# Manual dispatch stays fail-closed (blocked gate) when any prerequisite is absent.
 on:
-  schedule:
-    - cron: "19 7 * * 4"
   workflow_dispatch:
 
 permissions:

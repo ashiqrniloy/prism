@@ -14,7 +14,6 @@ import {
   assertNotAborted,
   assertStructuredOutputRequestSupported,
   budgetProviderMedia,
-  toWireServerTools,
   bytesToBase64,
   cleanObject,
   createToolNameMap,
@@ -32,6 +31,7 @@ import {
   serializeToolResultText,
   stripOwnedCompat,
   type ToolNameMap,
+  toWireServerTools,
   wireToolName,
 } from "@arnilo/prism/provider-kit";
 import { ollamaCloudThink } from "./models.js";
@@ -311,8 +311,15 @@ export function ollamaCloudHttpError(response: Response, bodyText: string, secre
 /** Trims a whole-response Markdown fence around JSON (the measured `format` reply from gemma4:31b). */
 export function stripJsonFence(text: string): string {
   const trimmed = text.trim();
-  const match = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
-  return match?.[1] !== undefined ? match[1].trim() : trimmed;
+  if (trimmed.length < 6 || !trimmed.startsWith("```") || !trimmed.endsWith("```")) return trimmed;
+  let body = trimmed.slice(3, -3);
+  if (body.slice(0, 4).toLowerCase() === "json") {
+    const rest = body.slice(4);
+    if (rest.length === 0 || /^[ \t\r\n]/.test(rest)) body = rest;
+  } else if (body.startsWith("\r\n") || body.startsWith("\n")) {
+    body = body.slice(body.startsWith("\r\n") ? 2 : 1);
+  }
+  return body.trim();
 }
 
 async function* readNdjsonLines(

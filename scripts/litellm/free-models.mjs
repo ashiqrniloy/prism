@@ -169,7 +169,7 @@ export function poolMatch(host, model, report) {
   return row.rows.find((candidate) => stripUpstream(candidate.model) === stripUpstream(model));
 }
 
-const cell = (value) => String(value).replace(/\|/g, "\\|");
+const cell = (value) => String(value).replaceAll("\\", "\\\\").replaceAll("|", "\\|");
 
 /** The committed page. Every table is generated; the prose around it is not. */
 export function renderMarkdown(report) {

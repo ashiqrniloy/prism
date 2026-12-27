@@ -337,7 +337,23 @@ async function main() {
 
   if (options.mode !== "login" || options.check) {
     const status = await grantStatus(config);
-    console.log(JSON.stringify(status));
+    console.log(
+      JSON.stringify({
+        ref: status.ref,
+        present: status.present,
+        registered: status.registered,
+        ...("expiresAt" in status
+          ? {
+              expiresAt: status.expiresAt,
+              expired: status.expired,
+              hasRefresh: status.hasRefresh,
+              scope: status.scope,
+            }
+          : {}),
+        clientFingerprint: status.clientFingerprint,
+        hostFingerprint: status.hostFingerprint,
+      }),
+    );
   }
   if (options.check) {
     const result = await checkGrant({ ...config, apiKey: openAICodexApiKey(config) }, { withField: options.withField });

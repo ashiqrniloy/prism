@@ -1,4 +1,4 @@
-import { appendFile, mkdir, open, opendir, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, opendir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 
@@ -144,15 +144,18 @@ export function createFabricFileJail(root: string, options: CreateFabricFileJail
       if (typeof text !== "string" || text.length === 0) throw new MemoryValidationError("text must be a non-empty string");
       const absolute = await resolveInside(requested);
       await mkdir(dirname(absolute), { recursive: true });
-      const existing = await stat(absolute)
-        .then((stats) => stats.size)
-        .catch(() => 0);
-      // Appends are line-oriented: a non-empty file gets a newline unless the caller supplied one.
-      const payload = existing > 0 && !text.startsWith("\n") ? `\n${text}` : text;
-      const written = Buffer.byteLength(payload, "utf8");
-      if (existing + written > maxFileBytes) throw new MemoryValidationError(`file would exceed ${maxFileBytes} bytes`);
-      await appendFile(absolute, payload, "utf8");
-      return { path: requested, bytes: existing + written };
+      const handle = await open(absolute, "a+");
+      try {
+        const existing = (await handle.stat()).size;
+        // Appends are line-oriented: a non-empty file gets a newline unless the caller supplied one.
+        const payload = existing > 0 && !text.startsWith("\n") ? `\n${text}` : text;
+        const written = Buffer.byteLength(payload, "utf8");
+        if (existing + written > maxFileBytes) throw new MemoryValidationError(`file would exceed ${maxFileBytes} bytes`);
+        await handle.appendFile(payload, "utf8");
+        return { path: requested, bytes: existing + written };
+      } finally {
+        await handle.close();
+      }
     },
   };
 }

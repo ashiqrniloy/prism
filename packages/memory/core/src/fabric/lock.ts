@@ -1,4 +1,4 @@
-import { open, readFile, rm, stat, utimes } from "node:fs/promises";
+import { open, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { MemoryValidationError } from "../errors.js";
 import { LOCK_FILE } from "./layout.js";
@@ -45,8 +45,15 @@ async function acquireFileLock(lockPath: string, timeoutMs: number, staleMs: num
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     try {
-      const info = await stat(lockPath);
-      const raw = await readFile(lockPath, "utf8").catch(() => "");
+      const handle = await open(lockPath, "r");
+      let info: Awaited<ReturnType<typeof handle.stat>>;
+      let raw: string;
+      try {
+        info = await handle.stat();
+        raw = await handle.readFile("utf8").catch(() => "");
+      } finally {
+        await handle.close();
+      }
       const pid = Number.parseInt(raw.trim(), 10);
       if (!Number.isFinite(pid) || !isAlive(pid) || Date.now() - info.mtimeMs > staleMs) {
         await rm(lockPath, { force: true });

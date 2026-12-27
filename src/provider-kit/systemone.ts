@@ -7,13 +7,14 @@
  * parsing, usage mapping, retryable/non-retryable error classification — and carries no
  * vendor constants: base URLs, model ids and env var names stay in the provider packages.
  */
-import type { JsonObject, ProviderRequestTimeouts, Usage } from "../contracts.js";
-import type { SecretSource } from "./provider-package.js";
-import { createDefaultRetryPolicy, waitForRetry } from "../models/retry.js";
+
 import { isJsonObject } from "../config.js";
+import type { JsonObject, ProviderRequestTimeouts, Usage } from "../contracts.js";
+import { createDefaultRetryPolicy, waitForRetry } from "../models/retry.js";
 import { trimTrailingSlashes } from "../trim-trailing-slashes.js";
-import { fetchWithStreamTimeouts, parseRetryAfterMs, readBoundedResponseJson, readBoundedResponseText } from "./transport.js";
+import type { SecretSource } from "./provider-package.js";
 import { parseErrorBody, providerHttpError } from "./retry-http.js";
+import { fetchWithStreamTimeouts, parseRetryAfterMs, readBoundedResponseJson, readBoundedResponseText } from "./transport.js";
 import { normalizeUsage } from "./usage.js";
 
 /** Text, structured criteria, or message-part arrays accepted as question instructions. */
@@ -182,7 +183,7 @@ export const DEFAULT_SYSTEMONE_PATH = "/v1/systemone";
 /** Validates and returns a System One endpoint path; a relative path is a configuration error. */
 export function normalizeSystemOnePath(path: string | undefined = DEFAULT_SYSTEMONE_PATH): string {
   if (!path.startsWith("/")) throw new SystemOneError(`System One path must start with "/"; received ${JSON.stringify(path)}`, 0);
-  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+  return path.length > 1 ? trimTrailingSlashes(path) : path;
 }
 
 /** 429 rate limits and every 5xx upstream failure (529 overloaded included) are retryable. */

@@ -230,6 +230,9 @@ describe("@arnilo/prism-ai/ollama-cloud native route", () => {
       .join("");
     assert.deepEqual(JSON.parse(text), { city: "Tokyo", population: 37_435_191 });
     assert.equal(stripJsonFence('```json\n{"ok":true}\n```'), '{"ok":true}');
+    assert.equal(stripJsonFence('```\n{"ok":true}\n```'), '{"ok":true}');
+    assert.equal(stripJsonFence('```json {"ok":true}```'), '{"ok":true}');
+    assert.equal(stripJsonFence('{"ok":true}'), '{"ok":true}');
   });
 
   it("ollama_native_images_are_base64_only", async () => {

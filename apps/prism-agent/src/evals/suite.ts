@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,12 +91,15 @@ function snapshotWorkspaceFiles(workspace: string, dir = workspace, out: Record<
   for (const entry of entries) {
     if (entry === ".git") continue;
     const fullPath = join(dir, entry);
-    const stat = statSync(fullPath);
-    if (stat.isDirectory()) {
-      snapshotWorkspaceFiles(workspace, fullPath, out);
-    } else if (stat.isFile()) {
+    try {
       const rel = relative(workspace, fullPath).replaceAll("\\", "/");
       out[rel] = readFileSync(fullPath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EISDIR") {
+        snapshotWorkspaceFiles(workspace, fullPath, out);
+      } else {
+        throw error;
+      }
     }
   }
   return out;

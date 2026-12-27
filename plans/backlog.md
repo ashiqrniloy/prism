@@ -3774,6 +3774,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: By default such a page stays searchable for up to 24 syncs.
 
 ## `sandbox-browser.yml` steps run the whole tools suite
+- Done (plan 278 Task 16, 2026-12-28): the workflow now names explicit test files and no longer uses `bun --cwd packages/tools/<name> test`; `scripts/workflow-liveness.test.mjs` asserts the paths remain explicit.
 - Section: Further Actions
 - Priority: P2
 - Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md

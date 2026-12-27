@@ -629,3 +629,13 @@ describe("compileFixture: trust", () => {
     assert.equal(seen[0]?.code, "trust_all");
   });
 });
+
+describe("substituteTemplates", () => {
+  it("keeps malformed braces literal and resolves adjacent templates", async () => {
+    const { substituteTemplates } = await import("../handlers/mcp.js");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal template syntax under test
+    assert.deepEqual(substituteTemplates({ a: "${}x${event.y}" }, { event: { y: "ok" } }), { a: "${}xok" });
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal template syntax under test
+    assert.throws(() => substituteTemplates({ b: "${missing}" }, { event: { y: "ok" } }), /unknown template field/);
+  });
+});

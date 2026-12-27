@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type SsrfPolicy } from "@arnilo/prism";
+import { type SsrfPolicy, trimTrailingSlashes } from "@arnilo/prism";
 import { ignore } from "@arnilo/prism/util";
 import type { SourceAccessGrant } from "@arnilo/prism-memory-system/core";
 import { RagLimitError, RagSyncCursorError, RagValidationError } from "../errors.js";
@@ -128,7 +128,7 @@ function listed(page: KnowledgeChangePage): ConnectorPage {
 }
 
 async function listFiles(deps: DriveDeps, cursor: DriveCursor, limit: number, signal?: AbortSignal): Promise<KnowledgeChangePage> {
-  const url = new URL(`${deps.base.toString().replace(/\/+$/, "")}/files`);
+  const url = new URL(`${trimTrailingSlashes(deps.base.toString())}/files`);
   url.searchParams.set("pageSize", String(limit));
   url.searchParams.set("fields", `nextPageToken,files(${FILE_FIELDS})`);
   url.searchParams.set("supportsAllDrives", "true");
@@ -169,7 +169,7 @@ async function listFiles(deps: DriveDeps, cursor: DriveCursor, limit: number, si
 }
 
 async function listDriveChanges(deps: DriveDeps, cursor: DriveCursor, limit: number, signal?: AbortSignal): Promise<KnowledgeChangePage> {
-  const url = new URL(`${deps.base.toString().replace(/\/+$/, "")}/changes`);
+  const url = new URL(`${trimTrailingSlashes(deps.base.toString())}/changes`);
   url.searchParams.set("pageToken", cursor.pageToken ?? cursor.startPageToken);
   url.searchParams.set("pageSize", String(limit));
   url.searchParams.set("fields", `nextPageToken,newStartPageToken,changes(changeType,driveId,fileId,removed,file(${FILE_FIELDS}))`);
@@ -272,7 +272,7 @@ async function permissionsOf(
   const permissions: unknown[] = [];
   let pageToken: string | undefined;
   for (let request = 0; request < MAX_PERMISSION_REQUESTS; request += 1) {
-    const url = new URL(`${deps.base.toString().replace(/\/+$/, "")}/files/${encodeURIComponent(fileId)}/permissions`);
+    const url = new URL(`${trimTrailingSlashes(deps.base.toString())}/files/${encodeURIComponent(fileId)}/permissions`);
     url.searchParams.set("supportsAllDrives", "true");
     url.searchParams.set("pageSize", String(PERMISSION_PAGE));
     url.searchParams.set("fields", `nextPageToken,${PERMISSION_FIELDS}`);
@@ -287,7 +287,7 @@ async function permissionsOf(
 
 /** The file's text, or `undefined` when it is over a size limit or cannot be parsed: one bad file must not stop the sync. */
 async function loadText(fileId: string, mimeType: string, deps: DriveDeps, signal?: AbortSignal): Promise<string | undefined> {
-  const root = deps.base.toString().replace(/\/+$/, "");
+  const root = trimTrailingSlashes(deps.base.toString());
   const url =
     mimeType === GOOGLE_DOC
       ? new URL(`${root}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent("text/plain")}`)
@@ -343,7 +343,7 @@ async function startToken(
   signal: AbortSignal | undefined,
   maxBytes: number,
 ): Promise<string> {
-  const url = new URL(`${base.toString().replace(/\/+$/, "")}/changes/startPageToken`);
+  const url = new URL(`${trimTrailingSlashes(base.toString())}/changes/startPageToken`);
   url.searchParams.set("supportsAllDrives", "true");
   if (options.driveId) url.searchParams.set("driveId", options.driveId);
   const body = await cursorJson(url, { tokenProvider: options.tokenProvider, transport }, signal, maxBytes);
