@@ -211,7 +211,7 @@ function assertBunTimeout(args) {
 }
 
 test("every stage runs bun test with --timeout=0 and the sqlite stage owns its measured glob", () => {
-  const testStages = STAGES.filter((stage) => stage.args?.includes("test"));
+  const testStages = STAGES.filter((stage) => stage.args?.includes("test") || stage.args?.includes("scripts/run-timing-files.mjs"));
   assert.deepEqual(
     testStages.map((stage) => stage.name),
     ["performance budget", "timing benchmarks", "root suites", "gate suites", "build race", "examples execution"],

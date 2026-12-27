@@ -212,7 +212,7 @@ export const STAGES = [
     // Fixed timing ceilings measure the scenario without competing gate workers.
     name: "timing benchmarks",
     command: "bun",
-    args: ["scripts/with-build-lock.mjs", "bun", "test", "--timeout=0", ...TIMING_FILES],
+    args: ["scripts/with-build-lock.mjs", "bun", "scripts/run-timing-files.mjs", "--timeout=0", ...TIMING_FILES],
   },
   {
     // Plan 124 Task 2. The worker bound replaces plan 123's `--test-concurrency=4`: Task 1 §6.1

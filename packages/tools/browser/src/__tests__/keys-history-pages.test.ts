@@ -185,7 +185,7 @@ describe("a chord that was cut short", () => {
 
   it("holds_back_later_input_until_it_is_over", async () => {
     for (const target of [undefined, search]) {
-      const { act, page, manager } = await setup({ limits: { actionTimeoutMs: 60 } });
+      const { act, page, manager } = await setup({ limits: { actionTimeoutMs: 60, closeGraceMs: 500 } });
       let finish: () => void = () => undefined;
       page.pressHook = () => new Promise<void>((resolve) => (finish = resolve));
       const call = new AbortController();

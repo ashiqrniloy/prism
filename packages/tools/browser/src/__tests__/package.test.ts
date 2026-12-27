@@ -266,10 +266,12 @@ describe("@arnilo/prism-tools/browser package", () => {
         confirms.push(request.detail ?? "");
         await context!.emitDownload(new FakeDownload("https://example.com/new.bin", "new.bin", Buffer.from("new")));
         await waitFor(
-          () => readdirSync(quarantine).length,
-          (n) => n === 2,
+          () => readdirSync(quarantine).map((name) => statSync(join(quarantine, name)).size),
+          (sizes) => sizes.length === 2 && sizes.every((size) => size === 3),
           "newer download quarantined",
         );
+        // Registration happens after the file is written, as for the older download above.
+        await new Promise((resolve) => setTimeout(resolve, 100));
         return { status: "answered", value: true };
       },
     };

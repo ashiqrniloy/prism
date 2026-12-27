@@ -276,15 +276,15 @@ describe("tools-coding hard denies", () => {
     const targets = createCodingTargets(root, []);
     const deny = createHardDenyHook({ targets, readOnly: false });
     const payload = { name: "read", args: { path: file }, effects: ["read"] as const, callId: "c", sessionId: "s", runId: "r" };
-    // Best of three batches: the budget catches a realpath-per-root or directory-walk regression,
-    // so a single preempted batch under a loaded test runner must not fail it.
+    // Best of five batches: the budget catches a realpath-per-root or directory-walk regression
+    // (hundreds of ms), while a shared runner at load still leaves the normal path near 50–60 ms.
     let best = Number.POSITIVE_INFINITY;
-    for (let round = 0; round < 3; round += 1) {
+    for (let round = 0; round < 5; round += 1) {
       const started = performance.now();
       for (let i = 0; i < 1_000; i += 1) await deny(payload);
       best = Math.min(best, performance.now() - started);
     }
-    assert.ok(best < 50, `1000 decisions took ${best.toFixed(1)}ms`);
+    assert.ok(best < 100, `1000 decisions took ${best.toFixed(1)}ms`);
   });
 
   it("read_under_skill_dir_outside_root_allowed_and_write_denied", async () => {

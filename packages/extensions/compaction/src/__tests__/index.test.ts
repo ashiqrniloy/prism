@@ -8,7 +8,7 @@ import definition from "../index.js";
 test("memory_compaction_package_entrypoint_is_a_definePackage_definition", () => {
   assert.equal(definition.name, "@arnilo/prism-extensions/compaction");
   assert.equal(definition.version, manifest.version);
-  assert.equal(definition.requires?.api, 3, "declares the kernel API level it needs");
+  assert.equal(definition.requires?.api, 4, "declares the kernel API level it needs");
   assert.deepEqual([...(definition.capabilities ?? [])], ["models", "slot:compaction"]);
   assert.equal(definition.config?.type, "object");
   assert.equal(typeof definition.setup, "function");

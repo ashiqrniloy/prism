@@ -2224,8 +2224,8 @@ describe("docs", () => {
       rmSync(emitRoot, { recursive: true, force: true });
     }
     // Two driver demos (`external-agent.ts` and `serve-tools.ts`) spawn real processes; under the full suite's
-    // parallelism the whole loop needs more than 30 s.
-  }, 60_000);
+    // parallelism and a loaded host the whole loop can exceed 60 s.
+  }, 180_000);
 
   it("manifest_example_imports_only_prism_manifest_and_testing", () => {
     const source = readFileSync("examples/manifest.ts", "utf8");

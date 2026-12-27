@@ -1,11 +1,12 @@
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, it } from "bun:test";
-import { definePackage, type PackageInstance } from "../index.js";
 // @ts-expect-error the gate is a plain .mjs script with no declarations
 import * as gate from "../../scripts/package-skills-conformance.mjs";
+import { definePackage, type PackageInstance } from "../index.js";
 
 interface Failure {
   readonly package: string;
@@ -87,13 +88,24 @@ async function gateOn(fixtures: readonly Fixture[], extra: Record<string, unknow
   return run({ fixtures, referenceHost: false, ...extra });
 }
 
+/** The default gate loads the browser package through a process-global Bun plugin; run it in a child so later files stay clean. */
+function fullGate(): Report {
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, "../../scripts/package-skills-conformance.mjs"), "--json"], {
+    cwd: join(import.meta.dirname, "../.."),
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.equal(result.status, 0, `package-skills-conformance failed:\n${result.stdout}\n${result.stderr}`);
+  return JSON.parse(result.stdout) as Report;
+}
+
 function checks(report: Report): string[] {
   return report.failures.map((failure) => failure.check);
 }
 
 describe("package skills", () => {
-  it("package_skills_conform", async () => {
-    const report = await run();
+  it("package_skills_conform", () => {
+    const report = fullGate();
     assert.deepEqual(report.failures, []);
     assert.equal(report.ok, true);
     const shipped = report.packages.flatMap((entry) => entry.skills).sort();
@@ -248,8 +260,8 @@ describe("package skills", () => {
 });
 
 describe("reference host catalog budget", () => {
-  it("reference_host_skill_catalog_within_budget", async () => {
-    const report = await run();
+  it("reference_host_skill_catalog_within_budget", () => {
+    const report = fullGate();
     const agents = report.catalogs.map((entry) => entry.name);
     assert.deepEqual(agents.sort(), ["apps/prism-agent coding", "apps/prism-agent orchestrator", "apps/prism-agent research"]);
     for (const entry of report.catalogs) {

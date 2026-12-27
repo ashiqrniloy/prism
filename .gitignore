@@ -71,3 +71,4 @@ __pycache__/
 
 # host-builder example sources: generated from examples/ by the packages/hosts prepack and test scripts (plan 266 Task 9)
 /packages/hosts/host-builder/data/examples/
+.types-tsconfig.json

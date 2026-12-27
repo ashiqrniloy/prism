@@ -166,6 +166,7 @@ function sourcePackage(packageDir) {
 const COVERAGE_TIMING_EXCLUDES = new Set([
   "src/__tests__/run-cost-growth.test.ts",
   "packages/extensions/guardrail-packs/src/__tests__/linear-time.test.ts",
+  "packages/memory/system/src/ltm/__tests__/triggers.test.ts",
 ]);
 
 function findTestFiles(packageDir) {

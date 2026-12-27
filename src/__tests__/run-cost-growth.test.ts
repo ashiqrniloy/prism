@@ -7,8 +7,9 @@
  * Wall-clock ratio: runs once in the serial "timing benchmarks" stage (`scripts/run-all-tests.mjs`), never in the
  * parallel root pool. Each window is compared by its median run, so one GC pause does not decide it.
  */
-import assert from "node:assert/strict";
+
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, toolCallContent } from "../index.js";
 import { providerPackage } from "../provider-kit/index.js";
 
@@ -83,9 +84,10 @@ test("per_run_cost_growth_is_bounded", async () => {
   const late: number[] = [];
   // Four entries per run: runs 101–200 sit at ~400–800 entries, runs 1901–2000 at ~7,600–8,000.
   for (let run = 1; run <= 2000; run += 1) {
-    const started = performance.now();
+    const started = process.cpuUsage();
     const result = await session.run(`question ${run}`);
-    const elapsed = performance.now() - started;
+    const used = process.cpuUsage(started);
+    const elapsed = (used.user + used.system) / 1000;
     assert.equal(result.status, "completed", `run ${run}`);
     if (run > 100 && run <= 200) early.push(elapsed);
     if (run > 1900) late.push(elapsed);

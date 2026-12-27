@@ -340,15 +340,18 @@ describe("host-builder kit", () => {
     }
   });
 
-  it("host_builder_skill_conforms", async () => {
-    // @ts-expect-error the gate is a plain .mjs script with no declarations
-    const gate = (await import("../../scripts/package-skills-conformance.mjs")) as {
-      runPackageSkillsGate(options?: Record<string, unknown>): Promise<{
-        packages: { package: string; skills: string[] }[];
-        failures: { package: string; check: string; message: string }[];
-      }>;
+  it("host_builder_skill_conforms", () => {
+    // The default gate loads the browser package through a process-global Bun plugin; run it in a child so later files stay clean.
+    const result = spawnSync(process.execPath, [join(REPO, "scripts/package-skills-conformance.mjs"), "--json"], {
+      cwd: REPO,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    assert.equal(result.status, 0, `package-skills-conformance failed:\n${result.stdout}\n${result.stderr}`);
+    const report = JSON.parse(result.stdout) as {
+      packages: { package: string; skills: string[] }[];
+      failures: { package: string; check: string; message: string }[];
     };
-    const report = await gate.runPackageSkillsGate({ referenceHost: false });
     const mine = report.failures.filter((failure) => failure.package === "@arnilo/prism-hosts/host-builder");
     assert.deepEqual(mine, []);
     assert.deepEqual(report.packages.find((row) => row.package === "@arnilo/prism-hosts/host-builder")?.skills, ["prism-host-builder"]);

@@ -1,22 +1,20 @@
 // Prototype behind design-2.md (sizes only): copy to scripts/memory-bench/, then `bun <file> dev|confirm` from the repo root.
 import { Database } from "bun:sqlite";
-import { readdirSync, copyFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, readdirSync } from "node:fs";
 import * as z from "node:zlib";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
+
 const K = ".cache/memory-bench/223/sleep-long/tree/.cache/memory-bench/223/sleep-long/keep-nem3d/",
   D = ".cache/memory-bench/223.1/diag/";
 const fam = { ns: "scale", rf: "recurring", wa: "W", wc: "W" },
-  h = (s) =>
-    createHash("sha256")
-      .update("prism-223.1:" + s)
-      .digest("hex");
+  h = (s) => createHash("sha256").update(`prism-223.1:${s}`).digest("hex");
 const pages = (db) => {
   db.exec("VACUUM");
   return db.query("pragma page_count").get().page_count * 4096;
 };
 const load = async (p, id, tag) => {
-  const q = D + tag + id + ".sqlite";
+  const q = `${D}${tag}${id}.sqlite`;
   copyFileSync(p, q);
   const s = await createSqliteMemoryStores({ path: q });
   await s.close();
@@ -81,8 +79,8 @@ const HALF = process.argv[2] === "confirm" ? 1 : 0;
 const G = {};
 await Promise.all(
   ["", "m41/"].flatMap((d) => {
-    const ids = readdirSync(K + d + "full")
-      .filter((f) => /^(ns|rf|wa|wc)\d+\.sqlite$/.test(f) && existsSync(K + d + "no-sleep/" + f))
+    const ids = readdirSync(`${K}${d}full`)
+      .filter((f) => /^(ns|rf|wa|wc)\d+\.sqlite$/.test(f) && existsSync(`${K}${d}no-sleep/${f}`))
       .map((f) => f.slice(0, -7));
     return ["scale", "recurring", "W"].flatMap((F) =>
       ids
@@ -92,7 +90,7 @@ await Promise.all(
         .map(async (id) => {
           const g = (G[F] ??= {});
           const add = (k, v) => (g[k] = (g[k] ?? 0) + v);
-          const N = await load(K + d + "no-sleep/" + id + ".sqlite", id, "N-");
+          const N = await load(`${K}${d}no-sleep/${id}.sqlite`, id, "N-");
           add("N8", pages(N));
           layout(N);
           add("NL", pages(N));
@@ -102,7 +100,7 @@ await Promise.all(
             ["exD", 0, true],
             ["allD", "all", true],
           ]) {
-            const S = await load(K + d + "full/" + id + ".sqlite", id, "S-" + t);
+            const S = await load(`${K}${d}full/${id}.sqlite`, id, `S-${t}`);
             if (t === "ex") add("S8", pages(S));
             layout(S);
             if (t === "ex") add("SL", pages(S));
