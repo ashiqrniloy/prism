@@ -1212,8 +1212,17 @@ Cost knobs:
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- `isSettledReply` counts `delivery_failed` as settled (deletable past retention) while `listUnresolved` lists it as needing work; kept as it was (a failed reply older than retention is given up).
+- The shared base interface for the four `connect*` option types was not added; the four public interfaces keep their own members (shared defaults live in `connectionStores`).
+- `assertEvaluationThreshold` still reads only `failures`, so comparison forfeits do not fail `maximumFailures`; `failures` keeps its meaning.
+- Telegram `answerCallbackQuery` and the poll loop's `getUpdates` `retry_after` waits remain uncapped (neither holds a run slot or route).
+- `runTrial`'s environment setup can still open the trial's session by id before the trial closes it.
+- Host-builder data regenerated during these tasks also picked up other uncommitted plans; Task 12 regenerated it on the release tree.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Medium, from Task 11) Add a comparison forfeit gate (`maximumForfeits`, or an opt-in to count forfeits) so a cluster of infrastructure forfeits can fail a threshold without changing `maximumFailures`.
+- (Medium, from Task 15) Add a `runIds` list filter to `RunQuery`/`AgentEventQuery` so calibration can read one page of evaluations per query instead of four paged reads per feedback record.
+- (Low, from Task 6) Unify failed-delivery retention with `listUnresolved`: `delivery_failed` is treated as settled for retention deletion while it is still listed as needing work.
+- (Low, from Task 3) Cap `answerCallbackQuery` and poll-loop `getUpdates` `retry_after` waits at `limits.maxRetryAfterMs`.
+- (Low, from Task 4) Extract a shared base interface for the four `connect*` option types only if the compat-baseline churn is accepted; the duplicated members are behaviorally sound today.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] (release candidate)
+
 - `@arnilo/prism-memory-system` (**Changed, defaults/experimental**, plan 278 Task 10): STM remains the only memory system in force by default; `ltm`, `rehearsal` and `sleep` stay off unless configured and remain experimental while plan 223's acceptance is deferred. `resolveMemorySystemConfig()` now defaults `rehearsal.enabled` to `false` when no resolved components are passed. The preset byte-identical golden test normalizes the project identity and derives its token metadata from the normalized content, so the golden no longer depends on a clone's git remote name or directory; no provider request changed.
 - `@arnilo/prism-memory-system` (**Fixed, experimental**, plan 223 Task 1): long-term notes that rest on an injected instruction from a linked session or a recorded event are flagged `untrusted-source`, as notes from the session's own turns are. Their entries are not on the session's own branch, so the scan never saw them, and a reworded injection could be written as an ordinary note. The pass that reads them now keeps the refused ids: `SourcesRecordedData.refusedSources?`, and `refusedSources?` in the folded ledger (Added). A session with no links and no recorded events is unchanged.
 - `@arnilo/prism-memory-system` (**Fixed**, plan 223 Task 1): a `.git` directory with neither `HEAD` nor `config` no longer names the project. An empty one above a folder, for example in the temp directory, gave every folder below it that is no repository one shared project memory. The search now goes on upwards, as git's does.

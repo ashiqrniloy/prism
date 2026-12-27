@@ -948,11 +948,22 @@ Cost knobs: Task 7 adds up to `maxRetries` (default 2) HTTP retries per connecto
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Owner decision (Task 16): keep `./work/sheets` and `./work/diagrams` as documented libraries rather than retiring them; `./work/document-extraction` stays because it has consumers and smoke checks.
+- Owner decisions recorded in the header: an empty string in an optional connector argument means absent; read retries cover `429`/`503` up to `maxRetries` while writes are never retried; `requireFetched` defaults to `false`.
+- CLI output-limit errors (`stdout`/`stderr` caps and `parseCliJson`/`parseCliNdjson` limits) remain `ERR_PRISM_WORK_LIMIT` raised after the process ran, so they classify as terminal even though the CLI may have sent the write.
+- The `gws` CLI adapter keeps `--name value` and refuses `-`-prefixed values until the gated `work/gws-argv-live` leg verifies `--name=value`.
+- `packages/tools/research/README.md` documents rejection above `maxRepairs: 3` and `maxSources: 5000`, but the schema only sets minimums; left unchanged. `parseXlsxBytes` still reads numeric text as a JavaScript number, so 20-digit integers can lose precision in the document model.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Medium, from Task 5) CLI output-limit errors raised after a process ran should carry a post-spawn marker (as HTTP connector errors do) so a write draft becomes `unknown`, not terminal "the draft was not sent".
+- (Low, from Task 9) Run the gated `work/gws-argv-live` leg against a throwaway Google test account; if it passes, switch the gws builder's `opt` to one `--name=value` token and drop its refusal of `-`-prefixed values.
+- (Low, from Task 9) Add an adapter `validate(op, args)` hook that runs the argv builder before a write draft is saved, refusing drafts whose arguments can only fail at execution.
+- (Low, from Task 10) Give the PDF-extract tests in `document-reader/__tests__/index.test.ts` an explicit timeout (or close the pool before count assertions) so load does not leave pool tasks that fail `worker-pool.test.ts` count checks.
+- (Low, from Task 10) Make `scripts/limits-inventory.mjs --emit-docs --dry-run` print a diff or reject unknown flags instead of writing `docs/limits.md`.
+- (Low, from Task 15) Add `maximum: 3` / `maximum: 5000` to `toolsResearchConfigSchema` with rejection tests, or correct the research README to match the schema.
+- (Low, from Task 15) Mark other host search tools besides `web_search` as `via: "search"`, for example through a `searchTools` config list (default `["web_search"]`).
+- (Low, from Task 16) Preserve precision for numeric text in `parseXlsxBytes` (for example via `DecimalCellValue`) so 20-digit integers survive document-model round trips.
 - (From Task 5, priority medium.) CLI output-limit errors (`stdout`/`stderr` caps in `createCliRunner`, the `parseCliJson`/`parseCliNdjson` limits) are `ERR_PRISM_WORK_LIMIT` raised after the process ran, so a write that hits one is classified terminal and told "the draft was not sent" although the CLI may have sent it. No resend happens (terminal, as before Task 5), but the draft should be `unknown`: raise those with a post-spawn marker (as the HTTP connector does with the response status) so they classify as unknown.
 - (From Task 9, priority low.) Run the gated `work/gws-argv-live` leg (`PRISM_LIVE_GWS=1`, `PRISM_LIVE_GWS_BIN`, `PRISM_LIVE_GWS_TO`) against a throwaway Google test account. If it passes, switch the gws builder's `opt` to one `--name=value` token, as m365 does, and drop its refusal of `-`-prefixed values. Until then a Gmail subject or body that starts with `-` cannot be sent through the gws CLI adapter (the gws HTTP adapter can send it).
 - (From Task 9, priority low.) A write draft is saved with argument values that fail only at execution (for example a bad `bodyContentType`), because the adapters have no draft-time validation hook. An adapter `validate(op, args)` that runs the argv builder before the draft is saved would refuse such a draft before it is created.

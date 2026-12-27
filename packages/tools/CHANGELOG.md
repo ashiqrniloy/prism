@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] (release candidate)
+
 ### Added
 
 - **Browser: keys, hover, history and closing a page (plan 277 Task 1)** — `@arnilo/prism-tools/browser`: `browser_act` takes `press`, `hover`, `back`, `forward` and `close_page`. A form without a submit button can be submitted with `Enter`. `back` and `forward` follow the egress policy as it is now. `press` refuses chords that copy, cut or paste (`ERR_PRISM_BROWSER_POLICY`), because all sessions of a browser share one clipboard. `beforeSideEffect` gains `key` and `direction`.
@@ -147,7 +149,7 @@
 #### Security
 
 - **`domutils` advisories (plan 278 Task 7):** the locked `domutils` 4.x is 4.1.0, which fixes six advisories (GHSA-42h4-gpjh-8xhf and five more). `linkedom`, used by native `web_fetch`, also brings a 3.x copy with no patched release. A test proves the conversion worker never calls it, so the audit ignores those six until 2027-03-31 (`security/audit-ignores.json`). `bun audit` in your own project still lists that copy.
-- **Only the host or the user configures the desktop (plan 278 Task 5):** in `./computer-use` every config key, now including `device`, `runLimits`, `includeSetupTools` and `display`, is refused from a project manifest with `config_scope_denied`. Before, a cloned repository could enable the desktop device and waive its approval. Breaking for a project manifest that sets them; see [the migration guide](../../docs/migration.md#0161--next-release-unreleased).
+- **Only the host or the user configures the desktop (plan 278 Task 5):** in `./computer-use` every config key, now including `device`, `runLimits`, `includeSetupTools` and `display`, is refused from a project manifest with `config_scope_denied`. Before, a cloned repository could enable the desktop device and waive its approval. Breaking for a project manifest that sets them; see [the migration guide](../../docs/migration.md#0161--0170).
 - `./browser`: a page could send WebRTC traffic to loopback and LAN addresses, with and without a proxy. Without a proxy, WebTransport and TURN over TCP reached any address. No route sees these transports, so they are now switched off.
 - `./browser`: request filtering stays on until a context is closed. Before, it was removed first, so a page could send unfiltered requests while closing.
 - `./browser`: a context proxy whose `server` URL holds user info is refused, because the URL could appear in an error.

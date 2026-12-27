@@ -1322,8 +1322,16 @@ Cost knobs: Task 8's restore runs one `bun install` per scope and hashes every e
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Optional profile entries are top-level host config sections `mcp`, `router` and `devtools` (not nested under `profile`); `devtools` is loaded as a host inspector started by `serve`, not as a Prism package.
+- The observability package still builds no exporter and emits no tenant span attribute; host telemetry binds tenant context in `runTenants` keyed by kernel run id, spans carry `prism.run_id`, and governance audit records carry tenant/user ownership.
+- Host `governance.rules` replaces the profile defaults when supplied (defaulting `default: "allow"` unless the host sets one); audit defaults to memory and other `GovernanceConfig` fields pass through. The profile's `shell` deny default applies only when unsandboxed, while startup already refuses enterprise unsandboxed coding.
+- `serveDevtools` token refs resolve against `process.env` only (`ServeHostOptions.env` overrides serve key refs); live Docker/e2b/OTLP exporters and devtools token refs beyond package validation were not exercised.
+- `serve` injects per-request principal at the `Session` proxy boundary because `AgUiAuthorization` has no `principal`/`runOptionsFor`; doctor reports `warn` for keyring refs without a resolver and for stores without `deleteSession`.
+- The scaffolded host models register as `host-openai` to avoid colliding with the kernel's built-in `openai-compatible` provider id.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Low, from Task 10) Add `prism_doctor` to `@arnilo/prism-hosts/host-builder` as a read-only tool wrapping the kernel `doctor()` report.
+- (Low, from Task 15) Add `principal` to AG-UI authorization (or `runOptionsFor`) and remove the reference host's `Session` proxy wrapper.
+- (Medium, from Task 16) Exercise the enterprise profile's live paths: Docker/e2b sandbox startup, OTLP export, and `devtools.token` keyring refs; document the remaining owner-gated limitations.
+- (Low, from Task 10) Give `prism doctor` CLI a way to check `keyring:` refs with the configured credentials resolver instead of warning, and make the store check usable when the agent has no `deleteSession`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] (release candidate)
+
 ### Added
 
 - `./bedrock`: the offline catalog lists NVIDIA Nemotron 3 Super (`nvidia.nemotron-super-3-120b`).

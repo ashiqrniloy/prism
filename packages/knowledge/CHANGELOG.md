@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0-experimental.0] (release candidate)
+
 ### Changed
 
 - `./wiki` (plan 277 Task 5): `url` ingest stages what `web.fetch` returns as Markdown when the URL ends in anything but `.md`, `.txt`, `.html`, `.htm` or `.csv`. URLs ending in `.pdf`, `.js` or `.yaml` work now, and a `.json` URL is staged as `.md`.

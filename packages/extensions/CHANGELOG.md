@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] (release candidate)
+
 - **Changed (plan 223 Task 1):** `./compaction`: at the default `maxKeptShare`, a tool round the model has not read yet stays whole while it fits 60% of the model's input cap. Before, a round over 40% was dropped, and the model read the same files again. A `maxKeptShare` of your own is still the bound, and a compaction after a provider refused the request for size keeps to 40%.
 - **Fixed (plan 223 Task 1):** `./compaction`: the kept tail never starts on a tool result whose call was summarized, also when a suspension's own entries sit between the two.
 - **Fixed (plan 278 Task 9.1):** a key named `__proto__` is no longer lost. `./approval` shows it in the prompt; `./hooks-json` runs `PreToolUse` again when it is added to a call; `./guardrail-packs` and `./governance` keep and redact it; `./workflows` covers it in hashes and size limits.

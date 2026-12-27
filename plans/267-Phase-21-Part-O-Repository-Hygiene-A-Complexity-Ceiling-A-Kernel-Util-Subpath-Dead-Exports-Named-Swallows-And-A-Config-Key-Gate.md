@@ -998,7 +998,6 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
 - (Task 5) 13 removed root values from `contracts-core` stay visible as types through `export type * from "./contracts.js"` (value imports fail; `typeof X` compiles), and their compat-baseline rows remain.
 - (Task 6) The reference host (`apps/prism-agent`), `src/cli-relay.ts`, the devtools browser module and the two scripts name their swallows with a reason comment of three or more words, not `ignore(...)`: their import allow-lists (or no imports at all) exclude `@arnilo/prism/util`. The gate accepts both forms.
 - (Task 7) The coding output accumulator still writes synchronously once more than 1 MiB of spill is queued. That is deliberate backpressure: an unbounded async queue would hold a fast child's output in memory.
@@ -1007,16 +1006,16 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
 - (Task 5, low) Make the root's `export type * from "./contracts.js"` an explicit type list, or move the 13 values out of the `contracts-core` modules, so they leave the type space and the compat baseline too.
 - (Task 6, medium) `hosts/remote/src/serve.ts` agent-event pump: its catch also ends the pump silently if a forwarder throws (today's forwarders catch their own notify errors). Surface a pump failure as a status/close reason. Owner: the hosts area plan.
 - (Task 6, medium) `hosts/remote/src/transports/client.ts`: an SSE parse error (for example an oversized frame) closes the client transport with no error surfaced; pass it to the transport's `onerror`/close reason.
 - (Task 6, low) Allow `util` in the reference host's `KERNEL_SUBPATHS` (`src/__tests__/reference-host-allowlist.ts`) if the reference host should use `ignore(...)` instead of reason comments.
-- (Task 6, low) Re-register the host-builder eval lock (`host_builder_eval_criteria_preregistered`) after the Task 2–6 index regenerations; an owner step.
+- (Task 6, low) ~~Re-register the host-builder eval lock (`host_builder_eval_criteria_preregistered`) after the Task 2–6 index regenerations~~ — done by plan 278 Task 12 (2026-12-27).
 - (Task 7, medium) The coding output accumulator is CPU-bound on large outputs: Bun emits a fast child's `data` events back to back in one macrotask, so 15 MiB of output held the event loop for up to ~400 ms (`appendDecodedText` ~280 ms, `trimTail` ~100 ms). Yield between chunks (or decode lazily) in the shell path. Owner: the tools-coding area plan.
 - (Task 7, low) `hard_deny_decision_budget` (50 ms for 1,000 decisions) fails at high load averages with or without plan 267's changes; scale it by `isMachineLoaded()` like the startup budget, or raise it.
 - (Task 7, low) An async `createFileCredentialStore` variant (or a note in the keyring README) for hosts that use the plaintext store as a resolver backend during runs.
 - (Task 5, low) Add `v0.16.1` to `scripts/retired-names.mjs` `DEFAULT_FROM_TAGS` once the memory work on this branch is committed, so `resolvePackageExport` (newer than v0.14.3) joins the retired list without retiring in-flight memory names.
 - (Task 8, owner decision) Cut gate time: merge `scripts/quality-gates.test.mjs` (33.6 s, a second full `biome lint` plus unused-export reports) into `bun run lint` and the budget gate, and/or move the `legacy-registry` trio (42.3 s, the 0.4-era npm cleanup) out of the default `GATE_FILES` chain into the release workflow.
 - (Task 8, low) Fix the pre-existing dangling references to files that are no longer in the tree: `docs/operations.md` and `docs/disaster-recovery.md` (`scripts/phase27-ha*.mjs`, `scripts/phase27-dr.test.mjs`), and `packages/hosts/evals/src/erp-invariants.ts` plus its test (`scripts/phase27-erp-journey.test.mjs`). Point them at the evidence docs or drop the commands.
-- (Task 8, low) Regenerate `scripts/coverage-summary.json` with `bun run test:coverage`. It predates the `hosts/kit`, `ai/anthropic` and `ai/bedrock` coverage units, so `release-skip-manifest` and `coverage-artifact` fail on it.
+- (Task 9, owner decision) The two screenshots `c1.jpg`/`c1.png` were deleted from the working tree; decide whether to rewrite public git history to purge the owner personal data from earlier commits.
+- (Task 8, low) Regenerate `scripts/coverage-summary.json` with `bun run test:coverage` — moved to plan 278 Task 14 (it predates the `hosts/kit`, `ai/anthropic` and `ai/bedrock` coverage units).

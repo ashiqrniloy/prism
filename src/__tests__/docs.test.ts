@@ -7,6 +7,8 @@ import { dirname, join, normalize, relative, sep } from "node:path";
 import { packagePages } from "../../scripts/bundles.mjs";
 // @ts-expect-error stdlib-only release tooling.
 import { loadRelease } from "../../scripts/release.mjs";
+// @ts-expect-error stdlib-only release tooling.
+import { diffSurface, parseSurface } from "../../scripts/release-gates.mjs";
 import type { PackageDefinition } from "../index.js";
 import { createAgent } from "../index.js";
 import { mockProvider } from "../testing/index.js";
@@ -495,6 +497,32 @@ describe("docs", () => {
       const text = readFileSync(page, "utf8");
       assert.equal(/staged for the next release/i.test(text), false, `${page} still carries the staged banner`);
       assert.equal(/\bPhase \d+\b|\bplan \d{3}\b/.test(text), false, `${page} carries phase or plan narrative`);
+    }
+  });
+
+  it("every_removed_export_has_a_migration_line", () => {
+    const migration = readFileSync("docs/migration.md", "utf8");
+    const start = migration.indexOf("## 0.16.1 → 0.17.0\n");
+    assert.notEqual(start, -1, "docs/migration.md must carry one 0.16.1 → 0.17.0 section");
+    assert.equal(migration.indexOf("## 0.16.1 → 0.17.0\n", start + 1), -1, "0.16.1 → 0.17.0 must appear once");
+    const end = migration.indexOf("\n## ", start + 1);
+    const section = migration.slice(start, end === -1 ? undefined : end);
+    const lines = section.split("\n");
+    for (const file of readdirSync("scripts/compat-baseline")
+      .filter((name) => name.endsWith(".txt"))
+      .sort()) {
+      const old = spawnSync("git", ["show", `v0.16.1:scripts/compat-baseline/${file}`], { encoding: "utf8" });
+      if (old.status !== 0) continue;
+      const current = readFileSync(`scripts/compat-baseline/${file}`, "utf8");
+      for (const entry of diffSurface(parseSurface(current), parseSurface(old.stdout)).removed) {
+        const name = entry.split(" ").at(-1) as string;
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const pattern = new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`);
+        assert.ok(
+          lines.some((line) => pattern.test(line)),
+          `${file}: removed export ${name} has no migration line`,
+        );
+      }
     }
   });
 

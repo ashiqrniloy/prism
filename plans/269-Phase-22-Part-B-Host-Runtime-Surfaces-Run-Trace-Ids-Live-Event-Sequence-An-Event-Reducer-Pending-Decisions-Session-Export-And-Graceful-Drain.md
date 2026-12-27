@@ -764,8 +764,18 @@ Cost knobs: Task 2 adds one optional column and index on `prism_runs`; Task 3 ad
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- `ScheduleState.schemaVersion` stays 1: history and timestamps are optional additions, older readers keep unknown fields, and a row without `startedAt` is aged by its `updatedAt`.
+- The scheduler sweep marks a stale `running` firing `failed`/`interrupted` and never replays it; a crash between claim and start still loses that firing rather than risking duplicate side effects.
+- Devtools UI and the AG-UI reference renderer were not migrated to the event reducer; the reducer ships for hosts, while existing UI code keeps its own fetching/rendering.
+- Over HTTP a refused credential refresh and the socket close travel apart, so a client may observe `disconnected` instead of `unauthorized`; a client that sends after expiry gets 401 and closes itself, losing an in-flight `run.settled`. Both are documented.
+- Parked MCP runs live in one process: another instance, a replay or TTL expiry answers `unavailable`; `approvals: "deny"` still parks package questions; HTTP without a key signs with a per-process random key.
+- `seq`/`seqFrom` reach AG-UI only inside optional `rawEvent`; ACP has no wire field and drops them; remote/devtools forward events unchanged. Events without a nonempty `runId` carry no sequence.
+- Questions from package hooks and tools now route to 2025-era MCP clients as well as commands (via the run's client context), a behavior change recorded in the migration guide.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Medium, from Task 11) Apply the same `AsyncLocalStorage` client/run context fallback to `acpHost`, so mid-run package questions do not answer `unavailable` there.
+- (Low, from Task 4) Migrate the devtools UI and the AG-UI reference renderer to `@arnilo/prism-hosts/reducer`, or record explicitly why each keeps its own projection.
+- (Medium, from Task 10) Decide whether a firing lost between scheduler claim and start should be replayed with a durable target or remain an `interrupted` mark; add crash-recovery coverage either way.
+- (Low, from Task 9) Preserve an in-flight `run.settled` across HTTP credential expiry (or return `unauthorized` before closing) and document the client retry path.
+- (Low, from Task 11) Add a shared durable parking or single-instance routing note/test for MCP modern-era elicitation so multi-instance deployments are observable rather than silently returning `unavailable`.

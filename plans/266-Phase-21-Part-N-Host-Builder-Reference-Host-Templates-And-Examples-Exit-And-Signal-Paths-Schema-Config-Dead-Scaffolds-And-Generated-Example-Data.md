@@ -565,9 +565,14 @@ Cost knobs: Task 4 adds `gate.timeoutMs` (default 600,000 ms, replacing the fixe
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- Owner decision: `approval: "auto"` with no sandbox refuses to start unless `allowUnsandboxedAuto: true`; `sandbox: "docker"` is refused at load because the reference host does not wire the required runner and image.
+- The SQLite stores and `runLedgerConfig` do not close their persistence/ledger handles on agent dispose; every reference-host worker leaks one or two handles per open (found, not fixed here).
+- The reference `stream-cli` dialect and adapter remain duplicated between `apps/prism-agent` and `examples/adapters` because the reference-host boundary forbids relative imports out of the app.
+- `docs/host.md` snippets are corrected but not executed by `docs.test.ts`; only the one-off scan checked them. The provider scaffold registers as `host-openai` to avoid colliding with the kernel's built-in `openai-compatible` id.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Medium, from Task 4) Close `@arnilo/prism-extensions/store-sqlite` persistence and `runLedgerConfig`'s ledger handle on agent dispose; add `prism.onDispose`/lifecycle cleanup and cover it in the store and reference-host tests.
+- (Low, from Task 9) Give the reference `stream-cli` dialect and adapter one published home (for example under `@arnilo/prism-hosts/driver-process/testing`) and delete the copies in the reference host and examples; needs an allow-list decision for the reference host.
+- (Low, from Task 10) Add an executed-docs-snippet runner covering `docs/host.md` and `docs/manifest.md` so the `createAgent`/`createScriptedHostUi` examples cannot drift unobserved.
 - (From Task 9, low) Give the reference `stream-cli` dialect and adapter one published home, for example a reference dialect under `@arnilo/prism-hosts/driver-process/testing`, so `apps/prism-agent` and `examples/adapters` import one copy. Today the reference-host boundary test refuses relative imports out of the app, so the host keeps a near-identical copy of each.
