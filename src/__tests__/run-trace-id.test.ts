@@ -163,7 +163,7 @@ describe("run trace id end to end (plan 269 Task 2)", () => {
     const spawner = definePackage({
       name: "@test/trace-spawner",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["sessions"],
       setup(prism) {
         prism.tools.register({

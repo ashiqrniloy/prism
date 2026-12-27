@@ -286,7 +286,7 @@ describe("ask resolution", () => {
         definePackage({
           name: "ui-pkg",
           version: "0.1.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           capabilities: ["host-ui"],
           setup(api) {
             api.hooks.on("tool.call", async () => {

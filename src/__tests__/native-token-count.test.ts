@@ -449,7 +449,7 @@ describe("native token count: governance", () => {
         definePackage<any>({
           name: "@acme/provider",
           version: "1.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           capabilities: ["credentials"],
           setup: ({ providers, credentials }: any) => {
             creds = credentials;

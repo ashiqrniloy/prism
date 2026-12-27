@@ -67,7 +67,7 @@ async function routed(ids: readonly string[], config: ModelRouterConfig) {
   const side = definePackage({
     name: "@acme/side",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["models"],
     setup: ({ models }) => {
       client = models.client(`${ids[0]}/side`);

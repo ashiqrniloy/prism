@@ -219,7 +219,7 @@ describe("host-run recall (plan 260.2 Task 6)", () => {
       const bigTools = definePackage({
         name: "@test/big-tools",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           const build: ToolDefinition = {
             name: "run_build",

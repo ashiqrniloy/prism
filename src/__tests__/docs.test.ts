@@ -404,7 +404,7 @@ describe("docs", () => {
     for (const needle of [
       "isKnownAgentEventType",
       '{ status: "unavailable" }',
-      "requires: { api: 3 }",
+      "requires: { api: 4 }",
       "PRODUCER_ONLY_TYPES",
       "SESSION_ENTRY_SCHEMA_VERSION",
       "unknown-entry-kind",
@@ -2619,14 +2619,15 @@ describe("plan 252 Task 1: front-door package examples", () => {
         }
       }
       // The check cannot pass vacuously: the README block at a level the kernel does not support is refused.
-      const stale = packageBlock("README.md", "## Write a package").replace(/requires: \{ api: \d+ \}/, "requires: { api: 1 }");
+      const stale = packageBlock("README.md", "## Write a package").replace(/requires: \{ api: \d+ \}/, "requires: { api: 3 }");
       assert.ok(
-        stale.includes("requires: { api: 1 }") && !SUPPORTED_API_LEVELS.includes(1),
-        "stale fixture must target an unsupported level",
+        stale.includes("requires: { api: 3 }") && !SUPPORTED_API_LEVELS.includes(3),
+        "stale fixture must target the previous API level",
       );
       const refused = await loadModule(dir, "stale", stale);
       await assert.rejects(createWith(refused), (error: unknown) => {
-        assert.match(String((error as { code?: string }).code ?? error), /kernel_api/);
+        assert.equal((error as { code?: string }).code, "kernel_api");
+        assert.match((error as Error).message, /targets kernel API 3; this kernel supports 4/);
         return true;
       });
     } finally {

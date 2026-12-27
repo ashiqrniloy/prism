@@ -40,7 +40,7 @@ async function setup(tool: Omit<ToolDefinition, "name">, use: (credentials: Pack
       definePackage({
         name: packageOnly.package,
         version: "1.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         capabilities: ["credentials", "credentials:write"],
         setup(prism) {
           use(prism.credentials);

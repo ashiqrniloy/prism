@@ -59,7 +59,7 @@ async function writePackage(dir: string, name: string, mark: string, capabilitie
     join(dir, "index.ts"),
     `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(mark)}, "imported");
-export default { name: ${JSON.stringify(name)}, version: ${JSON.stringify(version)}, requires: { api: 3 }, capabilities: ${JSON.stringify(capabilities)},
+export default { name: ${JSON.stringify(name)}, version: ${JSON.stringify(version)}, requires: { api: 4 }, capabilities: ${JSON.stringify(capabilities)},
   config: { type: "object", properties: { greeting: { type: "string" } } }, setup() {} };
 `,
   );

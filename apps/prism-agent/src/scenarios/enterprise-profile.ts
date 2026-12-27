@@ -19,8 +19,6 @@ const BOB_KEY = "env:PRISM_AGENT_ENTERPRISE_BOB_KEY";
 const ALICE_TOKEN = "enterprise-alice-token";
 const BOB_TOKEN = "enterprise-bob-token";
 const MODEL = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } };
-const CAPTURE_PACKAGE = "@prism-agent/enterprise-audit-capture";
-const TOOLS_PACKAGE = "@prism-agent/enterprise-fixture-tools";
 
 export interface EnterpriseTenantResult {
   readonly tenantId: string;
@@ -56,9 +54,9 @@ export interface EnterpriseProfileResult {
 
 function fixtureToolsPackage(): PackageInstance {
   return definePackage({
-    name: TOOLS_PACKAGE,
+    name: "@prism-agent/enterprise-fixture-tools",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.tools.register({
         name: ENTERPRISE_RESTRICTED_TOOL,
@@ -89,9 +87,9 @@ function fixtureToolsPackage(): PackageInstance {
 
 function auditCapturePackage(onService: (service: { readonly store: PolicyDecisionStore }) => void): PackageInstance {
   return definePackage({
-    name: CAPTURE_PACKAGE,
+    name: "@prism-agent/enterprise-audit-capture",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       const audit = prism.services.consume<{ readonly store: PolicyDecisionStore }>("governance.audit");
       if (audit !== undefined) onService(audit);

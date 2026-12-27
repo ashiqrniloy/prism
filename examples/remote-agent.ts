@@ -69,7 +69,7 @@ export async function demo() {
         definePackage({
           name: "@example/remote-workflow",
           version: "1.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup(prism) {
             prism.commands.register({
               name: "review",

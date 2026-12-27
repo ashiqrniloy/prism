@@ -65,7 +65,7 @@ async function runWith(
       definePackage({
         name: "@test/opa-endpoint-provider",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           prism.providers.register(scriptedProvider(options.calls ?? 1));
         },
@@ -74,7 +74,7 @@ async function runWith(
       definePackage({
         name: "@test/opa-endpoint-capture",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           audit = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");
           const record = (event: unknown): void => {

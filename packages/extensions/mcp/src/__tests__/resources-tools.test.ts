@@ -79,7 +79,7 @@ async function startAgent(
   const service = definePackage({
     name: "raw-transport-resources",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.services.provide("mcp.transport", {
         get docs() {

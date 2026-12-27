@@ -38,7 +38,7 @@ const warnPolicy: PackagePolicy = { version: 1, provenance: "warn" };
 const SOURCE = "github.com/acme/x (.github/workflows/release.yml)";
 const verified = (): ProvenanceResult => ({ verified: true, source: SOURCE });
 
-const OTHER = `export default { name: "@acme/x", version: "1.0.0", requires: { api: 3 }, capabilities: ["models"], setup() {} };\n`;
+const OTHER = `export default { name: "@acme/x", version: "1.0.0", requires: { api: 4 }, capabilities: ["models"], setup() {} };\n`;
 
 /** A project whose managed directory installs from a local registry that serves `@acme/x` 1.0.0 and 1.1.0. */
 async function place() {
@@ -59,7 +59,7 @@ async function place() {
       join(source, "index.ts"),
       `import { writeFileSync } from "node:fs";
 if (process.env.PRISM_HOME) writeFileSync(process.env.PRISM_HOME + "/imported", "");
-export default { name: "@acme/x", version: "${version}", requires: { api: 3 }, capabilities: ["models"], setup() {} };
+export default { name: "@acme/x", version: "${version}", requires: { api: 4 }, capabilities: ["models"], setup() {} };
 `,
     );
     const tarball = join(base, `${version}.tgz`);

@@ -43,7 +43,7 @@ function webFetchPackage(fetch: (url: string) => Promise<unknown>): PackageInsta
   return definePackage({
     name: "@test/wiki-web-fetch",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.services.provide("web.fetch", { fetch });
     },
@@ -333,7 +333,7 @@ describe("wiki package: knowledge outside memory", () => {
     const hostTools = definePackage({
       name: "@test/host-file-tools",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.tools.register({
           name: "write_file",

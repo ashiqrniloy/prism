@@ -426,7 +426,7 @@ describe("model router and package model calls (plan 225 Task 5)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client("mock-b/chosen");
@@ -489,7 +489,7 @@ describe("model router circuit accounting (plan 249 Task 5)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client(`${provider.id}/m`);
@@ -593,7 +593,7 @@ describe("model router request caps (plan 249 Task 6)", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client({ provider: "p-cap", model: "m", limits: { maxOutputTokens: 1_000 } });

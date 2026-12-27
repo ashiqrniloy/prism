@@ -33,7 +33,7 @@ function commandPackage(runs: Array<{ name: string; args: JsonObject | undefined
   return definePackage({
     name: "test-commands",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.commands.register({
         name: "ping",

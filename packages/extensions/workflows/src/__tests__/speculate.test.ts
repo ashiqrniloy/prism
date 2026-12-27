@@ -905,7 +905,7 @@ describe("speculate on a git repository", () => {
       const probe = definePackage({
         name: "probe",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup: (api) => {
           prism = api;
         },

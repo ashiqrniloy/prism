@@ -47,7 +47,7 @@ async function parentWithView(): Promise<{ agent: Agent; view: () => Promise<Ses
       definePackage({
         name: "capture",
         version: "1.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           prism.commands.register({ name: "capture", description: "test", run: (_a, ctx) => void (captured = ctx.session) });
         },

@@ -148,13 +148,18 @@ export function topologicalOrder(release) {
   return order;
 }
 
-/** `src/version.ts` carries the kernel version for `requires.prism`; keep it in step with the root manifest. */
+/** `src/version.ts` and `src/index.ts` carry the kernel version; keep both in step with the root manifest. */
 function syncKernelVersion(root, version) {
-  const file = join(root, "src", "version.ts");
-  if (!existsSync(file)) return;
-  const text = readFileSync(file, "utf8");
-  const next = text.replace(/(export const KERNEL_VERSION = ")[^"]*(";)/, `$1${version}$2`);
-  if (next !== text) writeFileSync(file, next);
+  for (const [path, pattern] of [
+    ["src/version.ts", /(export const KERNEL_VERSION = ")[^"]*(";)/],
+    ["src/index.ts", /(export const version = ")[^"]*(";)/],
+  ]) {
+    const file = join(root, path);
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const next = text.replace(pattern, `$1${version}$2`);
+    if (next !== text) writeFileSync(file, next);
+  }
 }
 
 /** Semver 0.x (plan 240 Task 8, owner D6): the kernel peer is `^<major>.<minor>.0` of the kernel's own minor. */

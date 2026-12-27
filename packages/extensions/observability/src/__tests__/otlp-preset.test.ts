@@ -313,7 +313,7 @@ describe("otlp preset", () => {
     const ring = definePackage({
       name: "@test/ring",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["slot:credentials"],
       setup(prism) {
         prism.slots.credentials.provide({

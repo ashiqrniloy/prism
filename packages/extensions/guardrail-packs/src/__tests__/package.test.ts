@@ -79,7 +79,7 @@ function providerPackageFor(provider: ModelProvider) {
   return definePackage({
     name: "@test/guardrail-provider",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.providers.register(provider);
     },

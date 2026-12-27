@@ -886,7 +886,7 @@ describe("verification by use across sessions (plan 219 Task 5)", () => {
     const host = definePackage({
       name: "@test/reconsolidation-host",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.providers.register(provider);
         prism.hooks.on("session.opened", () => {

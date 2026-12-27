@@ -34,7 +34,7 @@ export async function demo(): Promise<Record<string, unknown>> {
   const router = definePackage({
     name: "@acme/decision-router",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["models"],
     setup(prism) {
       prism.hooks.on("run.input", async (messages) => {

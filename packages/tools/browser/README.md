@@ -116,7 +116,7 @@ const states: BrowserStorageStateService = {
 export default definePackage({
   name: "@acme/browser-state",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup: (prism) => prism.services.provide(BROWSER_STORAGE_STATE_SERVICE, states),
 });
 ```

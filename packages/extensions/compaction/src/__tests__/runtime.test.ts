@@ -34,7 +34,7 @@ function eventObserver(seen: AgentEvent[]) {
   return definePackage({
     name: "@acme/event-observer",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: ({ hooks }) => {
       hooks.on("package.event", (event) => {
         seen.push(event);

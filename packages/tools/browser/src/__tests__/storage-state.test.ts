@@ -41,7 +41,7 @@ async function statefulAgent(service: BrowserStorageStateService, runs: readonly
   const host = definePackage({
     name: "@acme/state",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: (prism) => prism.services.provide(BROWSER_STORAGE_STATE_SERVICE, service),
   });
   let id = 0;

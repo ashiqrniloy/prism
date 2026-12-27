@@ -28,7 +28,7 @@ m.__prismManifestFixtureImports = (m.__prismManifestFixtureImports ?? 0) + 1;
 export default {
   name: ${JSON.stringify(name)},
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: [],
   setup(prism) {
     prism.tools.register({

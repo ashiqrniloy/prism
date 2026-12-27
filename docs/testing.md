@@ -287,7 +287,7 @@ import { loopConformance, packageConformance } from "@arnilo/prism/testing";
 const audit = definePackage({
   name: "@acme/audit",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup(prism) {
     prism.hooks.on("tool.result", () => {});
   },

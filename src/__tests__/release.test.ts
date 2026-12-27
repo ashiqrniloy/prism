@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   assertGitState,
   bumpPackage,
+  bumpRelease,
   cmpSemver,
   detectBaselineTag,
   incrementVersion,
@@ -47,18 +48,19 @@ function fixture() {
 
 const missing = async () => new Response("not found", { status: 404 });
 
-// Plan 260.2 Task 9: the 0.16.1 patch bumps the kernel/hosts lockstep pair and memory-system only.
+// Plan 278 Task 11 (owner D2): 0.17.0 bumps the kernel/hosts pair, the stable bundles and the
+// experimental knowledge line together, and every internal range takes the new caret.
 const RELEASE_MATRIX: Record<string, string> = {
-  "@arnilo/prism": "0.16.1",
-  "@arnilo/prism-hosts": "0.16.1",
-  "@arnilo/prism-memory-system": "0.16.1",
-  "@arnilo/prism-ai": "0.16.0",
-  "@arnilo/prism-extensions": "0.16.0",
-  "@arnilo/prism-tools": "0.16.0",
-  "@arnilo/prism-knowledge": "0.16.0-experimental.0",
+  "@arnilo/prism": "0.17.0",
+  "@arnilo/prism-hosts": "0.17.0",
+  "@arnilo/prism-memory-system": "0.17.0",
+  "@arnilo/prism-ai": "0.17.0",
+  "@arnilo/prism-extensions": "0.17.0",
+  "@arnilo/prism-tools": "0.17.0",
+  "@arnilo/prism-knowledge": "0.17.0-experimental.0",
 };
 
-test("release_matrix_016_1", () => {
+test("release_matrix_0_17_0", () => {
   const release = loadRelease(process.cwd());
   assert.equal(release.packages.length, 7);
   assert.deepEqual(
@@ -71,7 +73,13 @@ test("release_matrix_016_1", () => {
     const { name, version, peerDependencies } = pkg.manifest;
     const experimental = name === "@arnilo/prism-knowledge";
     assert.equal(releaseTag(pkg, version), experimental ? "experimental" : "latest", name);
-    if (name !== "@arnilo/prism") assert.equal(peerDependencies["@arnilo/prism"], "^0.16.0", name);
+    if (name !== "@arnilo/prism") assert.equal(peerDependencies["@arnilo/prism"], "^0.17.0", name);
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      for (const [dependency, range] of Object.entries(pkg.manifest[field] ?? {})) {
+        if (!release.byName.has(dependency)) continue;
+        assert.equal(range, "^0.17.0", `${name} ${field}.${dependency}`);
+      }
+    }
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"]) {
       for (const [dependency, range] of Object.entries(pkg.manifest[field] ?? {})) {
         const installed = release.byName.get(dependency)?.manifest.version;
@@ -81,6 +89,17 @@ test("release_matrix_016_1", () => {
       }
     }
   }
+});
+
+test("bump_syncs_index_version", () => {
+  const root = fixture();
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src/version.ts"), `export const KERNEL_VERSION = "${VERSION}";\nexport const KERNEL_API_LEVEL = 4;\n`);
+  writeFileSync(join(root, "src/index.ts"), `export const name = "prism";\nexport const version = "${VERSION}";\n`);
+  bumpRelease(loadRelease(root), VERSION, "0.0.14");
+  assert.match(readFileSync(join(root, "src/version.ts"), "utf8"), /KERNEL_VERSION = "0\.0\.14"/);
+  assert.match(readFileSync(join(root, "src/index.ts"), "utf8"), /export const name = "prism"/);
+  assert.match(readFileSync(join(root, "src/index.ts"), "utf8"), /export const version = "0\.0\.14"/);
 });
 
 test("0.3.0 release graph is independent, publishable, and documented", () => {

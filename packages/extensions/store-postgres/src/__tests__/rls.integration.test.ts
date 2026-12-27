@@ -499,7 +499,7 @@ describeLive("row-level security: work across tenants", () => {
         const tenantPackage = definePackage({
           name: "@prism-test/tenant",
           version: "0.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup: (prism) => prism.services.provide(PERSISTENCE_TENANT_SERVICE, () => rls.tenant),
         });
         const agent = await createAgent({

@@ -73,7 +73,7 @@ export function provides(services: Readonly<Record<string, unknown>>): PackageIn
   return definePackage({
     name: "@acme/services",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       for (const [name, service] of Object.entries(services)) prism.services.provide(name, service);
     },
@@ -179,7 +179,7 @@ export async function connectorSyncer(
   const host = definePackage({
     name: "@acme/connector-host",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["credentials"],
     setup(prism) {
       const report = (id: string, change: unknown) => progress.push({ id, change });

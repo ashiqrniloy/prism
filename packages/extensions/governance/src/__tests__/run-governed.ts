@@ -69,7 +69,7 @@ export async function runGoverned(
       definePackage({
         name: "@test/governed-host",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           prism.providers.register(provider);
           if (verified) prism.services.provide("identity.verifier", { verify: () => verified });
@@ -79,7 +79,7 @@ export async function runGoverned(
       definePackage({
         name: "@test/governed-capture",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           ledger = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");
           prism.hooks.on("package.event", (event) => {

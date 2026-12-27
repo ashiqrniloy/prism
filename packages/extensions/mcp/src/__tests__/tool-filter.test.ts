@@ -60,7 +60,7 @@ async function startAgent(transport: () => Transport, policy: McpServerPolicy, o
   const service = definePackage({
     name: "raw-transport-pins",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.services.provide("mcp.transport", {
         get live() {

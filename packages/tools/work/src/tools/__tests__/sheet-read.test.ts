@@ -258,7 +258,7 @@ describe("sheet_read", () => {
     const sandbox = definePackage<Record<string, never>>({
       name: "test-work-sandbox",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: (prism) => prism.services.provide("work.sandbox", { execFile: async () => ({ exitCode: 0 }) }),
     });
     const names = async (enabled: boolean, withSandbox: boolean) => {

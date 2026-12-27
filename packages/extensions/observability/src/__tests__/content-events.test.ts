@@ -156,7 +156,7 @@ describe("redacted content", () => {
           definePackage({
             name: "@test/mask",
             version: "0.0.0",
-            requires: { api: 3 },
+            requires: { api: 4 },
             setup(prism) {
               // Text a handler adds is redacted too, because the export reads the stored messages.
               prism.hooks.on("run.input", (messages) =>
@@ -176,7 +176,7 @@ describe("redacted content", () => {
     const mask = definePackage({
       name: "@test/mask",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.hooks.on("tool.result", ({ sessionId: _session, runId: _run, ...result }) => ({ ...result, value: "[MASKED]" }));
       },

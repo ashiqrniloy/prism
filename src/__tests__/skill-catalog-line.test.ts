@@ -5,7 +5,7 @@ import { skillMessages } from "../skill-disclosure.js";
 
 const MODEL = { provider: "mock", model: "demo" } as const;
 const pkg = (name: string, setup: PackageDefinitionInput<any>["setup"]) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 4 }, setup });
 
 /** The catalog message text (the first system message holds the preamble and one line per skill). */
 function catalogLines(skills: readonly Skill[], maxDescriptionBytes?: number): string[] {

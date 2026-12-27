@@ -169,7 +169,7 @@ function fixtureTools(prism, fx, toolLog, callId) {
   return prism.definePackage({
     name: "@probe/long-session-tools",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(api) {
       for (const name of names)
         api.tools.register({
@@ -194,7 +194,7 @@ function sentinelTiers(prism) {
   return prism.definePackage({
     name: "@probe/scope-and-ltm",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(api) {
       api.hooks.on("context.build", (draft) => ({
         ...draft,
@@ -268,7 +268,7 @@ export async function replayLongSession({ config = {}, sentinels = false, secret
   const compactionCounter = prism.definePackage({
     name: "@probe/compaction-counter",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(api) {
       api.hooks.on("compaction.completed", (event) => {
         if (!event.error) compactionCount.n += 1;

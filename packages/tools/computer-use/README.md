@@ -17,7 +17,7 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 // entry in the user manifest, ~/.prism/packages.json
 {
   "name": "@arnilo/prism-tools/computer-use",
-  "version": "^0.16.0",
+  "version": "^0.17.0",
   "integrity": "sha512-…",
   "config": {
     "display": ":0",
@@ -115,7 +115,7 @@ Config cannot hold a function, so with the package form a host package provides 
 const imageCodec = definePackage({
   name: "host-image-codec",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup: (prism) => prism.services.provide("computer-use.downscale", downscale),
 });
 ```

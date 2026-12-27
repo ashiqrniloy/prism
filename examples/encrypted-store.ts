@@ -22,7 +22,7 @@ async function demo(): Promise<Record<string, unknown>> {
   const kmsPackage = definePackage({
     name: "host-kms",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: (prism) => prism.services.provide("persistence.kms", kms),
   });
   try {

@@ -156,7 +156,7 @@ const definition = definePackage<ToolsCodingConfig>({
   version: manifest.version,
   description:
     "File, search, shell, git, check, todo, and ask-user coding tools with declared effects, in-tool containment, and tool.call hard denies.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: ["host-ui", "credentials"],
   config: toolsCodingConfigSchema,
   setup: async (prism) => {

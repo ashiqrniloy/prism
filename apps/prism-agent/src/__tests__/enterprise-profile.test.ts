@@ -165,7 +165,7 @@ test("enterprise_audit_service_keeps_every_agents_decisions_in_the_session_file"
         definePackage({
           name: "@prism-agent-test/probe",
           version: "0.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup: (prism) =>
             prism.tools.register({
               name: "probe",

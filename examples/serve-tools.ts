@@ -305,7 +305,7 @@ function workspaceProbe(): { readonly package: PackageInstance; readonly service
   const instance = definePackage({
     name: "example-workspace-probe",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: ({ services }) => {
       service = services.consume<WorkspaceService>("workspace");
     },

@@ -20,7 +20,7 @@ export default definePackage<SchedulesConfig>({
   name: SCHEDULES_PACKAGE,
   version: manifest.version,
   description: "Cron schedules and package-event triggers for workflows and jobs.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   config: schedulesConfigSchema,
   setup: (prism) => installSchedules(prism),
 });

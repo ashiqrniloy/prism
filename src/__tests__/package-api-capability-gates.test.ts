@@ -106,7 +106,7 @@ async function apiWith(capabilities: readonly Capability[]): Promise<Api> {
   const pkg = definePackage<any>({
     name: "gate-probe",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: [...capabilities],
     setup(api) {
       captured = api;

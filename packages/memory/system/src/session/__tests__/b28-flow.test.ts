@@ -86,7 +86,7 @@ const roleTools = (catalog: string) =>
   definePackage({
     name: "@test/b28-role-tools",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       const result = (name: string, text: string) => (_args: unknown, context: { toolCallId: string }) => ({
         toolCallId: context.toolCallId,

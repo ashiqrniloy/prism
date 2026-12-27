@@ -60,7 +60,7 @@ function startAgent(
   const service = definePackage({
     name: "raw-transport-prompts",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       if (options.taken) prism.commands.register({ name: options.taken, description: "mine", run: () => "mine" });
       prism.services.provide("mcp.transport", {

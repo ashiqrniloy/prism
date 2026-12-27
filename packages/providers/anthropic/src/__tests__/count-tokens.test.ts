@@ -128,7 +128,7 @@ describe("@arnilo/prism-ai/anthropic token count", () => {
           definePackage({
             name: "@acme/anthropic",
             version: "1.0.0",
-            requires: { api: 3 },
+            requires: { api: 4 },
             capabilities: ["credentials"],
             setup: (prism) => void prism.providers.register(provider),
           }),
@@ -169,7 +169,7 @@ describe("@arnilo/prism-ai/anthropic token count", () => {
         definePackage({
           name: "@acme/anthropic",
           version: "1.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           capabilities: ["credentials"],
           setup: (prism) => void prism.providers.register(provider),
         }),

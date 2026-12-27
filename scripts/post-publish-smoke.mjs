@@ -190,7 +190,7 @@ if (checks.some(([, ok]) => !ok)) process.exit(1);
 const store = createMemorySessionStore();
 const requests = [];
 const memoryProbe = definePackage({
-  name: "smoke-memory-probe", version: "1.0.0", requires: { api: 3 },
+  name: "smoke-memory-probe", version: "1.0.0", requires: { api: 4 },
   setup(api) {
     assert.equal(api.services.consume("memory.ltm"), undefined);
     assert.deepEqual(api.services.consume("memory.system").status().components, {
@@ -274,7 +274,7 @@ console.log("PASS packed_default_memory");
     },
   };
   const hostReader = definePackage({
-    name: "smoke-host-reader", version: "1.0.0", requires: { api: 3 },
+    name: "smoke-host-reader", version: "1.0.0", requires: { api: 4 },
     setup(prism) { prism.services.provide(MEMORY_SESSION_READER_SERVICE, reader); },
   })();
   const model = { provider: "mock", model: "smoke", limits: { contextWindow: 64000, maxOutputTokens: 0 } };

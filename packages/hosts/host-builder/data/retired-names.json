@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "prismVersion": "0.16.1",
+  "prismVersion": "0.17.0",
   "contentHash": "237d7dce0c0f76e020b3d2a104130d91614ffbb9bf8e3afc4ebe28eba36d3baa",
   "packages": [
     "@arnilo/prism-acp",

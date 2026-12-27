@@ -101,7 +101,7 @@ export function scriptedProvider(script: Script): ModelProvider {
 export const roleTools = definePackage({
   name: "@test/role-tools",
   version: "0.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup(prism) {
     const failing: ToolDefinition = {
       name: "run_fail",
@@ -151,7 +151,7 @@ export function hostPackage(reader: MemorySessionReader | undefined, handle: { p
   return definePackage({
     name: "@test/host",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     // The service runs with the caller's session context: reading the branch, and a background pass without `wait`.
     capabilities: ["session-state", "background"],
     setup(prism) {

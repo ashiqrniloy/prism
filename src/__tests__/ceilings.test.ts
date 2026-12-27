@@ -119,7 +119,7 @@ describe("ceilings (plan 239 Task 4)", () => {
     const probe = definePackage({
       name: "probe",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         seen.api = prism as PackageAPI<never>;
         try {

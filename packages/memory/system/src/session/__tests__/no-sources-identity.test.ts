@@ -163,7 +163,7 @@ const tool = (name: string, output: string): ToolDefinition => ({
 const tools = definePackage({
   name: "@test/golden-tools",
   version: "0.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup(prism) {
     prism.tools.register(tool("run_build", BUILD_OUTPUT));
     prism.tools.register(tool("run_deploy", DEPLOY_OUTPUT));

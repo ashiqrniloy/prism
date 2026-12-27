@@ -54,7 +54,7 @@ const definition = definePackage<ToolsOpenapiConfig>({
   version: manifest.version,
   description:
     "OpenAPI 3.0 and 3.1 operation compiler: pinned-origin, allow-listed, schema-bounded tools with per-method effects and ref-only credentials.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: ["credentials"],
   config: toolsOpenapiConfigSchema,
   setup: async (prism) => {

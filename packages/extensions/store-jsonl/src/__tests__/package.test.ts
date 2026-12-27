@@ -85,7 +85,7 @@ describe("jsonl store package", () => {
     const spy = definePackage({
       name: "@prism-test/workflow-services-spy",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         seen.checkpoints = prism.services.consume("checkpoints");
         seen.leases = prism.services.consume("leases");

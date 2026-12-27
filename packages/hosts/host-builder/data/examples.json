@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "prismVersion": "0.16.1",
+  "prismVersion": "0.17.0",
   "contentHash": "ea5d1ea4b0b59cec331fdae3510e8f8fd783e85c465ca000e4c473e512647f92",
   "examples": [
     {"path":"examples/a2a-client.ts","title":"Bun-only demo (the examples tsconfig is Node-typed): the one Bun global this file uses.","gate":"executed","imports":["@arnilo/prism","@arnilo/prism-hosts/a2a","@arnilo/prism/provider-kit"],"requiresEnv":["DEMO_A2A_TOKEN"],"needsCredentials":true},

@@ -37,7 +37,7 @@ function writePackage(dir: string): void {
   name: "@acme/greeter",
   version: "1.0.0",
   description: "A local package for the cli-manifest demo.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: ["host-ui"],
   setup() {},
 };

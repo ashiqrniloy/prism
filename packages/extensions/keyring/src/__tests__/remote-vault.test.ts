@@ -68,7 +68,7 @@ async function openAgent(config: KeyringConfig) {
   const consumer = definePackage({
     name: "@test/consumer",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["credentials", "credentials:write"],
     setup(prism) {
       credentials = prism.credentials as never;

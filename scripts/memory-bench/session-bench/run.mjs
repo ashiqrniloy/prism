@@ -285,7 +285,7 @@ export const deferredCallsPackage = (state, meter) =>
   definePackage({
     name: "session-bench-deferred-calls",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.hooks.on("model.response", (message) => {
         const calls = message.content.filter((block) => block.type === "tool_call");

@@ -262,7 +262,7 @@ async function acquisitionAgent(
   const host = definePackage({
     name: "@test/acquisition-host",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["session-state"],
     setup(prism) {
       prism.providers.register(provider);

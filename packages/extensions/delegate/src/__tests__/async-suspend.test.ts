@@ -45,7 +45,7 @@ for (const scenario of ["through_service_delivers_answer", "isolated", "directly
     const host = definePackage({
       name: "test-host",
       version: "0.0.1",
-      requires: { api: 3 },
+      requires: { api: 4 },
       capabilities: ["session-state"],
       setup(prism) {
         service = prism.services.require<DelegateService>("delegate");

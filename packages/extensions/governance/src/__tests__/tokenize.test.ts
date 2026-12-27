@@ -45,7 +45,7 @@ function mockProviderPackage() {
   return definePackage({
     name: "@test/governance-tokenize-provider",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -196,7 +196,7 @@ describe("governance field-policy HMAC-SHA256 tokenization (plan 254 Task 11)", 
     const captureService = definePackage({
       name: "@test/capture-field-policy",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         service = prism.services.consume<GovernanceFieldPolicyService>("governance.fieldPolicy");
       },
@@ -245,7 +245,7 @@ describe("governance field-policy HMAC-SHA256 tokenization (plan 254 Task 11)", 
     const captureUnkeyed = definePackage({
       name: "@test/capture-field-policy-unkeyed",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         unkeyedService = prism.services.consume<GovernanceFieldPolicyService>("governance.fieldPolicy");
       },

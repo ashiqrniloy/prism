@@ -306,7 +306,7 @@ describe("Sleep package surface (plan 221 Task 2)", () => {
     const probe = definePackage({
       name: "sleep-probe",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.hooks.on("session.opened", () => {
           service = prism.services.consume<MemorySystemService>(MEMORY_SYSTEM_SERVICE);

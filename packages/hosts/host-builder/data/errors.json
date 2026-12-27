@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "prismVersion": "0.16.1",
+  "prismVersion": "0.17.0",
   "contentHash": "358f85c8b53079aca0440e691b28b44f9ad44bf5e6b63e7e31fd490de214dec0",
   "codes": [
     {"code":"ERR_PRISM_A2A_CONFIG","namespace":"ERR_PRISM","package":"@arnilo/prism-hosts","file":"packages/hosts/a2a/src/errors.ts","line":41,"errorClass":"A2AConfigError","meaning":"Invalid `serveA2A` / `connectA2A` options, thrown at construction.","sampleMessage":null,"docs":[]},

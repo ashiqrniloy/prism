@@ -266,7 +266,7 @@ Paging: a list tool returns `{ items, nextCursor?, truncated?, untrusted: true }
 const hostServices = definePackage({
   name: "my-host-work-services",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup: (prism) => {
     prism.services.provide("work.idempotency", createMemoryIdempotencyStore());
     prism.services.provide("work.approval", { isApproved: (draft) => approvals.has(draft.draftId) });

@@ -35,7 +35,7 @@ async function run(calls: [string, JsonObject][], config: Partial<ToolsCodingCon
   const probe = definePackage({
     name: "checkpoint-probe",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       if (config.checkpoints?.enabled !== false) {
         const found = prism.services.consume<CodingCheckpointService>("coding.checkpoints");

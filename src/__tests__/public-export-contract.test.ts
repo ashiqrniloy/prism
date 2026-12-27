@@ -1463,7 +1463,7 @@ describe("plan 215 Task 26: reviewed root surface", () => {
     // 1. Assert all 9 removed exports remain absent from their public entrypoints at runtime.
     const kernel = (await import("@arnilo/prism")) as Record<string, unknown>;
     assert.equal(kernel.isPathInsideReal, undefined, "@arnilo/prism must not export isPathInsideReal");
-    assert.equal(kernel.KERNEL_API_LEVEL, 3, "@arnilo/prism KERNEL_API_LEVEL must be 3");
+    assert.equal(kernel.KERNEL_API_LEVEL, 4, "@arnilo/prism KERNEL_API_LEVEL must be 4");
 
     const coding = (await import("@arnilo/prism-tools/coding")) as Record<string, unknown>;
     for (const removed of ["assertPathInsideRoots", "isPathInside", "isPathInsideReal", "createAllTools", "hasShellMetacharacters"]) {
@@ -1483,7 +1483,7 @@ describe("plan 215 Task 26: reviewed root surface", () => {
     const hooksJsonMod = (await import("@arnilo/prism-extensions/hooks-json")) as Record<string, unknown>;
     assert.equal(hooksJsonMod.defaultHookOutputDir, undefined, "@arnilo/prism-extensions/hooks-json must not export defaultHookOutputDir");
 
-    // 2. Compile supported 0.16 / API 3 replacements against public entrypoints only.
+    // 2. Compile supported 0.17 / API 4 replacements against public entrypoints only.
     const scratch = mkdtempSync(join(repoRoot, "node_modules", ".prism-migration-compile-"));
     try {
       mkdirSync(scratch, { recursive: true });
@@ -1502,12 +1502,12 @@ import { createCodingTools, evaluateCommandRules } from "@arnilo/prism-tools/cod
 import governance from "@arnilo/prism-extensions/governance";
 import { createContextQueue } from "@arnilo/prism-extensions/hooks-json";
 
-const apiLevel: 3 = KERNEL_API_LEVEL;
+const apiLevel: 4 = KERNEL_API_LEVEL;
 
 const migratedPkg = definePackage({
-  name: "@acme/migrated-api3",
+  name: "@acme/migrated-api4",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup() {},
 });
 

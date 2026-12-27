@@ -169,7 +169,7 @@ describe("delegate worktree isolation", () => {
     const ask = definePackage({
       name: "ask-write",
       version: "0.0.1",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.hooks.on("tool.call", ({ name }) => (name === "write" ? { ask: "approve write" } : "allow"));
       },
@@ -332,7 +332,7 @@ describe("delegate worktree isolation", () => {
     const failingRecord = definePackage({
       name: "@prism-test/failing-record-workspace",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: ({ services }) => {
         services.provide("workspace", {
           worktree: {
@@ -377,7 +377,7 @@ describe("delegate worktree isolation", () => {
     const sandboxed = definePackage({
       name: "@prism-test/sandboxed-workspace",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: ({ services }) => {
         services.provide("workspace", {
           worktree: {

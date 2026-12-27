@@ -188,7 +188,7 @@ describe("MCP registry gate", () => {
     const service = definePackage({
       name: "raw-transport-registry",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.services.provide("mcp.transport", {
           get live(): Transport | undefined {

@@ -40,7 +40,7 @@ async function experiment(side: string, counts?: number[], sideEnds: "done" | "a
   const asking = definePackage({
     name: "@test/asking",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["models"],
     setup(prism) {
       prism.tools.register({

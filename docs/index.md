@@ -2,9 +2,9 @@
 
 Prism is a TypeScript agent SDK for the Bun runtime. `@arnilo/prism` is a small kernel (agent, session, loop, hooks, slots, and packages); every capability is a native package a host lists in `createAgent({ packages })`. Start with the [README](../README.md).
 
-## Current line (0.16.1)
+## Current line (0.17.0)
 
-The kernel pages and package READMEs below describe the current **0.16.1** release candidate.
+The kernel pages and package READMEs below describe the current **0.17.0** release candidate.
 
 ## Kernel
 
@@ -172,13 +172,13 @@ The generated inventory below derives from [`scripts/package-truth.json`](../scr
 
 | package | version | notes |
 | --- | --- | --- |
-| `@arnilo/prism` | 0.16.1 | core — runtime, package-manifest and relay CLI, templates, docs |
-| `@arnilo/prism-ai` | 0.16.0 | capability |
-| `@arnilo/prism-extensions` | 0.16.0 | capability |
-| `@arnilo/prism-hosts` | 0.16.1 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |
-| `@arnilo/prism-knowledge` | 0.16.0-experimental.0 | capability — experimental knowledge bundle: wiki and RAG subpaths; depends on the memory-system range |
-| `@arnilo/prism-memory-system` | 0.16.1 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
-| `@arnilo/prism-tools` | 0.16.0 | capability |
+| `@arnilo/prism` | 0.17.0 | core — runtime, package-manifest and relay CLI, templates, docs |
+| `@arnilo/prism-ai` | 0.17.0 | capability |
+| `@arnilo/prism-extensions` | 0.17.0 | capability |
+| `@arnilo/prism-hosts` | 0.17.0 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |
+| `@arnilo/prism-knowledge` | 0.17.0-experimental.0 | capability — experimental knowledge bundle: wiki and RAG subpaths; depends on the memory-system range |
+| `@arnilo/prism-memory-system` | 0.17.0 | capability — the memory system: session memory (STM) that observes the session, keeps a source-backed ledger, and compacts from it when the host turns it on; experimental rehearsal and long-term memory (ltm), the store of record behind the memory.* tools |
+| `@arnilo/prism-tools` | 0.17.0 | capability |
 <!-- generated:package-truth:inventory end -->
 
 - [Extensions bundle](../packages/extensions/README.md): context, credentials, integrations, policy and stores.

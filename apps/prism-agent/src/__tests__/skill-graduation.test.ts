@@ -42,7 +42,7 @@ function probe(seen: { midRun?: boolean; result?: MemorySkillAcceptResult }, age
   return definePackage({
     name: "@acme/accept-probe",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       const accept = (name: string) => prism.services.require<MemorySkillAcceptHandler>(MEMORY_SKILL_ACCEPT_SERVICE)(draft(name));
       prism.tools.register({

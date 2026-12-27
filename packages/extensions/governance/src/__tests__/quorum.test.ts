@@ -144,7 +144,7 @@ async function start(world: World) {
       definePackage({
         name: "@test/host",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           prism.providers.register({
             id: "mock",
@@ -164,7 +164,7 @@ async function start(world: World) {
       definePackage({
         name: "@test/later",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           if (world.approvals) prism.services.provide("governance.approval-store", world.approvals);
           approvals = prism.services.consume<GovernanceApprovalsService>("governance.approvals");

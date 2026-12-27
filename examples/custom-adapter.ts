@@ -110,7 +110,7 @@ function workspaceProbe(adapter: string): {
   const instance = definePackage({
     name: "custom-adapter-workspace-probe",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: ({ services }) => {
       service = services.consume<WorkspaceService>("workspace");
       inspector = services.consume<{ inspect(): ProcessDriverInspection }>(`driver-process:${adapter}`);

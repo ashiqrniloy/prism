@@ -10,7 +10,7 @@ const definition = defineWorkflow({ id: "restart-scheduler", revision: "1", node
 const host = definePackage({
   name: "scheduler-restart",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: ["session-state"],
   setup(prism) {
     prism.commands.register(workflowCommand(prism, "nightly", definition));

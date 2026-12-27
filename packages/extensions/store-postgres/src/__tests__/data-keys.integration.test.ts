@@ -95,7 +95,7 @@ describeLive("tenant data keys (postgres)", () => {
       const kmsPackage = definePackage({
         name: "@prism-test/kms",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup: (prism) => prism.services.provide(PERSISTENCE_KMS_SERVICE, kms),
       });
       const agent = await createAgent({

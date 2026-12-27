@@ -18,7 +18,7 @@ const provider: ModelProvider = {
 const victim = definePackage<any>({
   name: "victim-pkg",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   config: {
     type: "object",
     properties: {
@@ -35,7 +35,7 @@ function reader(capabilities: readonly "packages"[]): { pkg: ReturnType<typeof d
   const pkg = definePackage({
     name: "reader-pkg",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: [...capabilities],
     setup(prism) {
       api = prism;

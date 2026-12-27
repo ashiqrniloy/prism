@@ -175,7 +175,7 @@ export function journeyBudgetPackage(budget: JourneyBudget): PackageInstance {
   return definePackage({
     name: "journey-budget",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.hooks.on(
         "model.call",

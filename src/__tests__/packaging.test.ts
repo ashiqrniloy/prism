@@ -22,7 +22,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // suite derives from it instead of hardcoding the cut. `scripts/version-literal-gate.test.mjs`
 // asserts the same surfaces (manifests, caret ranges, lockfile, version constant).
 /** The kernel peer window every native package admits: the whole 0.x line, floored at the API-level cut. */
-const KERNEL_PEER = "^0.16.0";
+const KERNEL_PEER = "^0.17.0";
 /**
  * A code package on the lockstep line pins the core at the caret of the current version. A package
  * that owns its version line (scripts/independent-packages.json) pins the same 0.x line at a floor:
@@ -1029,20 +1029,20 @@ describe("packaging guard", () => {
     for (const file of packageSourceFiles().filter((file) => !file.includes("/__tests__/"))) {
       const text = readFileSync(file, "utf8");
       for (const match of text.matchAll(/requires:\s*\{\s*api:\s*([0-9]+|KERNEL_API_LEVEL)/g)) {
-        declared.set(`${file}:${match.index}`, match[1] === "KERNEL_API_LEVEL" ? "3" : match[1]);
+        declared.set(`${file}:${match.index}`, match[1] === "KERNEL_API_LEVEL" ? "4" : match[1]);
       }
       prismOnly += [...text.matchAll(/requires:\s*\{\s*prism:/g)].length;
     }
     // The `definePackage` entries (not the `"*"` test fixtures) must declare the level.
     assert.ok(declared.size >= 28, `every definePackage requires.api must be scanned, found ${declared.size}`);
-    // Plan 260.1 Task 5: 0.16.0 is a breaking kernel release (removed isPathInsideReal), at kernel API level 3.
-    const stale = [...declared.entries()].filter(([, api]) => api !== "3");
-    assert.deepEqual(stale, [], "every definePackage requires.api must be 3");
+    // Plan 278 Task 11: 0.17.0 is a breaking kernel release, at kernel API level 4.
+    const stale = [...declared.entries()].filter(([, api]) => api !== "4");
+    assert.deepEqual(stale, [], "every definePackage requires.api must be 4");
     assert.equal(prismOnly, 0, "no source may gate on requires.prism alone; declare requires.api");
   });
 
   it("first_party_levels_match", async () => {
-    assert.equal(KERNEL_API_LEVEL, 3);
+    assert.equal(KERNEL_API_LEVEL, 4);
     const collect = (roots: readonly string[], filter: (path: string) => boolean): string[] => {
       const files: string[] = [];
       const walk = (dir: string): void => {
@@ -1076,7 +1076,7 @@ describe("packaging guard", () => {
       for (const match of text.matchAll(/requires:\s*\{[^}]*\bapi:\s*([0-9]+|KERNEL_API_LEVEL)/g)) {
         count += 1;
         const level = match[1] === "KERNEL_API_LEVEL" ? String(KERNEL_API_LEVEL) : match[1];
-        if (level !== "3") staleLevels.push(`${file.slice(repoRoot.length + 1)} -> api: ${level}`);
+        if (level !== "4") staleLevels.push(`${file.slice(repoRoot.length + 1)} -> api: ${level}`);
       }
       if (!file.startsWith(join(repoRoot, "packages/")) && !file.startsWith(join(repoRoot, "scripts/"))) {
         for (const match of text.matchAll(/from\s+["'](@arnilo\/prism[^"']*\/src\/[^"']+)["']/g)) {
@@ -1088,12 +1088,12 @@ describe("packaging guard", () => {
     assert.deepEqual(staleLevels, [], `stale requires.api declarations found:\n${staleLevels.join("\n")}`);
     assert.deepEqual(deepImports, [], `deep imports found:\n${deepImports.join("\n")}`);
 
-    // Exercise the generated package scaffold template on a live agent to confirm API 3 loads.
-    const scratch = mkdtempSync(join(repoRoot, "node_modules", ".prism-api3-template-"));
+    // Exercise the generated package scaffold template on a live agent to confirm API 4 loads.
+    const scratch = mkdtempSync(join(repoRoot, "node_modules", ".prism-api4-template-"));
     try {
       const rendered = readFileSync(join(repoRoot, "templates/package/src/index.ts.tmpl"), "utf8").replaceAll(
         "{{name}}",
-        "@acme/generated-api3",
+        "@acme/generated-api4",
       );
       const modPath = join(scratch, "index.ts");
       writeFileSync(modPath, rendered);
@@ -1102,7 +1102,7 @@ describe("packaging guard", () => {
       };
       const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [mod.default] });
       try {
-        const entry = agent.inspect().packages.find((p) => p.name === "@acme/generated-api3");
+        const entry = agent.inspect().packages.find((p) => p.name === "@acme/generated-api4");
         assert.equal(entry?.status, "loaded");
       } finally {
         await agent.dispose();
@@ -1117,7 +1117,7 @@ describe("packaging guard", () => {
       const range = (readPkg(pkg.dir).peerDependencies as Record<string, string> | undefined)?.["@arnilo/prism"];
       assert.equal(range, KERNEL_PEER, `${pkg.name} peer must be ${KERNEL_PEER}, got ${range}`);
       const parsed = parseRange(range);
-      assert.ok(satisfies(parseVersion("0.16.0") as never, parsed), `${pkg.name} must admit kernel 0.16.0`);
+      assert.ok(satisfies(parseVersion("0.17.0") as never, parsed), `${pkg.name} must admit kernel 0.17.0`);
       assert.equal(satisfies(parseVersion("1.0.0") as never, parsed), false, `${pkg.name} must reject kernel 1.0.0`);
     }
   });

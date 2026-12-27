@@ -1015,17 +1015,21 @@ const load = () => loadManifest({ root, home, trustProject(request) {
   return true;
 } });
 if (process.argv[2] === "legacy") {
-  await assert.rejects(createAgent({ model, packages: [provider, ...await load()] }), { code: "kernel_api" });
+  await assert.rejects(createAgent({ model, packages: [provider, ...await load()] }), (error) => {
+    assert.equal(error.code, "kernel_api");
+    assert.match(error.message, /targets kernel API 3; this kernel supports 4/);
+    return true;
+  });
   console.log(reviewed);
   process.exit(0);
 }
-writeDefinition(2);
+writeDefinition(3);
 await writeManifest(await hashPackageClosure(dirs.packagesDir, name, "project"));
 const legacy = Bun.spawnSync([process.execPath, import.meta.path, "legacy"]);
 assert.equal(legacy.exitCode, 0, legacy.stderr.toString());
 const previousDigest = legacy.stdout.toString().trim();
 
-writeDefinition(3);
+writeDefinition(4);
 await writeManifest(await hashPackageClosure(dirs.packagesDir, name, "project"));
 const optionalDir = installedPackageDir(dirs.packagesDir, "optional-fixture");
 mkdirSync(optionalDir, { recursive: true });

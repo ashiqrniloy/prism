@@ -274,7 +274,7 @@ describe("computer-use downscale hook", () => {
     const host = definePackage<Record<string, never>>({
       name: "test-host-image-codec",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: (prism) => {
         prism.services.provide("computer-use.mcp", async () => bridge(screenshotTool([IMAGE_BLOCK])));
         prism.services.provide("computer-use.downscale", hook);

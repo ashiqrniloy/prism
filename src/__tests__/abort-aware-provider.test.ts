@@ -250,7 +250,7 @@ describe("a provider that ignores its abort signal", () => {
           },
         },
       },
-      packages: [definePackage<any>({ name: "@acme/p", version: "1.0.0", requires: { api: 3 }, capabilities: ["credentials"], setup })],
+      packages: [definePackage<any>({ name: "@acme/p", version: "1.0.0", requires: { api: 4 }, capabilities: ["credentials"], setup })],
     });
     const session = await agent.session();
     const run = session.run("go");

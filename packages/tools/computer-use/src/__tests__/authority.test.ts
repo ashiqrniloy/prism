@@ -20,7 +20,7 @@ async function load(
   const bridge = definePackage<Record<string, never>>({
     name: "test-computer-use-bridge",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: (prism) => {
       prism.services.provide("computer-use.mcp", async () => {
         connected = true;

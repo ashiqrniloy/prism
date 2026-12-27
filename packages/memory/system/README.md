@@ -587,7 +587,7 @@ const reader: MemorySessionReader = {
 const hostReader = definePackage({
   name: "@acme/session-reader",
   version: "1.0.0",
-  requires: { api: 3 },
+  requires: { api: 4 },
   setup: (prism) => prism.services.provide(MEMORY_SESSION_READER_SERVICE, reader),
 })();
 
@@ -3318,7 +3318,7 @@ every one; the package never writes a skill file.
   directory the host lists in `skills.dirs`, and the skill joins the catalog at the host's next `agent.reload()` or in
   the next agent, never inside a running prompt.
   ```ts
-  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 3 }, setup(prism) {
+  definePackage({ name: "my-host/skills", version: "1.0.0", requires: { api: 4 }, setup(prism) {
     prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
       await mkdir(join(dir, draft.name));
       await writeFile(join(dir, draft.name, "SKILL.md"), draft.content, { flag: "wx" });

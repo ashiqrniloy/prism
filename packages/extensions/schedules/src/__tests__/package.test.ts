@@ -92,7 +92,7 @@ async function host(setup: Setup) {
   const testHost = definePackage({
     name: "test-host",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism: PackageAPI) {
       api = prism;
       if (setup.leases) prism.services.provide(LEASES_SERVICE, setup.leases);
@@ -105,7 +105,7 @@ async function host(setup: Setup) {
   const timed = definePackage<SchedulesConfig>({
     name: schedules.name,
     version: schedules.version,
-    requires: { api: 3 },
+    requires: { api: 4 },
     config: schedules.config,
     setup: (prism) => installSchedules(prism, setup.clock),
   });

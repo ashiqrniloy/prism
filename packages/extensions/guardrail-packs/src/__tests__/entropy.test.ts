@@ -141,7 +141,7 @@ describe("entropy detectors", () => {
         definePackage({
           name: "@test/entropy-provider",
           version: "0.0.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup: (prism) => void prism.providers.register(provider),
         }),
         guardrailPacks({

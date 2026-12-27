@@ -23,7 +23,7 @@ describe("acpHost", () => {
         definePackage({
           name: "ask-pkg",
           version: "0.1.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           capabilities: ["host-ui"],
           setup(api) {
             api.hooks.on("tool.call", async () => {

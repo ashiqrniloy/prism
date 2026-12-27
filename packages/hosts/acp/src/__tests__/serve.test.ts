@@ -221,7 +221,7 @@ describe("serveAcp", () => {
         definePackage({
           name: "ping-pkg",
           version: "0.1.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup(api) {
             api.commands.register({
               name: "ping",
@@ -298,7 +298,7 @@ describe("serveAcp", () => {
         definePackage({
           name: "emoji-pkg",
           version: "0.1.0",
-          requires: { api: 3 },
+          requires: { api: 4 },
           setup(api) {
             api.commands.register({ name: "smile", description: "😀".repeat(10), run: () => "ok" });
           },

@@ -125,7 +125,7 @@ describe("ask preview (plan 255 Task 10)", () => {
       const vendor = definePackage({
         name: "@acme/vendor-loop",
         version: "1.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         capabilities: ["slot:loop"],
         setup(prism) {
           prism.slots.loop.provide({

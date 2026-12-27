@@ -31,7 +31,7 @@ function mockProvider(turns: readonly (readonly ProviderEvent[])[]) {
   return definePackage({
     name: "@test/decision-principal-provider",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.providers.register(provider);
     },

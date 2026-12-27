@@ -72,7 +72,7 @@ const definition = definePackage<JsonlStoreConfig>({
   name: "@arnilo/prism-extensions/store-jsonl",
   version: manifest.version,
   description: "One JSONL file per session under a directory, as a durable single-process session store.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: ["slot:store"],
   config: configSchema,
   setup: (prism) => {

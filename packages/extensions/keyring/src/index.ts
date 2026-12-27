@@ -417,7 +417,7 @@ function definitionFor(options: KeyringPackageOptions) {
     name: "@arnilo/prism-extensions/keyring",
     version: manifest.version,
     description: "OS keyring, encrypted-file and remote secret-manager backends for the Prism credentials slot.",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["slot:credentials"],
     config: configSchema,
     setup: async (prism) => {

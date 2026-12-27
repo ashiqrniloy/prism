@@ -4,7 +4,7 @@ export default {
   name: "@acme/mock-provider",
   version: "1.0.0",
   description: "Manifest fixture provider package.",
-  requires: { api: 3 },
+  requires: { api: 4 },
   capabilities: [],
   setup(prism: { providers: { register(provider: unknown): void } }): void {
     prism.providers.register({

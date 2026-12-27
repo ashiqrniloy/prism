@@ -86,7 +86,7 @@ function repeatingNotePackage() {
   return definePackage({
     name: "@test/note-provider",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup(prism) {
       prism.providers.register(repeatingNote());
     },
@@ -447,7 +447,7 @@ describe("approval package", () => {
       definePackage({
         name: "@test/coding-targets",
         version: "0.0.0",
-        requires: { api: 3 },
+        requires: { api: 4 },
         setup(prism) {
           prism.services.provide("coding.targets", createCodingTargets(root, [], workspace));
         },
@@ -519,7 +519,7 @@ describe("approval package", () => {
     const targetsPackage = definePackage({
       name: "@test/coding-targets",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.services.provide("coding.targets", createCodingTargets(root, []));
       },

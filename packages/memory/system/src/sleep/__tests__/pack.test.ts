@@ -357,7 +357,7 @@ describe("Sleep's pack job (plan 223.1 Task 5)", () => {
     const probe = definePackage({
       name: "pack-probe",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup(prism) {
         prism.hooks.on("package.event", (event) => {
           if (String((event as { name?: unknown }).name).endsWith("memory.sleep.completed"))

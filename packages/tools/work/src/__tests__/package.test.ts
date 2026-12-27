@@ -36,7 +36,7 @@ function readerTap(onReader: (reader: DocumentReader | undefined) => void) {
   return definePackage<Record<string, never>>({
     name: "test-work-reader-tap",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: (prism) => onReader(prism.services.consume<DocumentReader>("work.reader")),
   })();
 }
@@ -98,7 +98,7 @@ function hostServices(services: Record<string, unknown>) {
   return definePackage({
     name: "test-work-host-services",
     version: "0.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     setup: (prism) => {
       for (const [name, service] of Object.entries(services)) prism.services.provide(name, service);
       listTools = () => prism.tools.list();
@@ -564,7 +564,7 @@ describe("@arnilo/prism-tools/work work_exec config (plan 251 Task 6)", () => {
     const host = definePackage({
       name: "test-work-sandbox-host",
       version: "0.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: (prism) => {
         prism.services.provide("work.sandbox", sandbox);
         listTools = () => prism.tools.list();

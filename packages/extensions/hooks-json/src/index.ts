@@ -130,7 +130,7 @@ function definitionFor(options: HooksJsonOptions) {
     name: "@arnilo/prism-extensions/hooks-json",
     version: manifest.version,
     description: "Claude/Codex hooks.json compiled onto Prism hooks.",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["credentials"],
     config: hooksConfigSchema,
     setup: (prism) => compileHooks(prism, options),

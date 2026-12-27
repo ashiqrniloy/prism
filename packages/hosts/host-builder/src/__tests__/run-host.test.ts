@@ -38,7 +38,7 @@ export async function createRunAgent({ model, store }) {
   const provider = definePackage({
     name: "@acme/run-model",
     version: "1.0.0",
-    requires: { api: 3 },
+    requires: { api: 4 },
     capabilities: ["models"],
     setup(prism) { prism.providers.register(model); },
   });

@@ -415,7 +415,7 @@ describe("tool result offload", () => {
     const taken = definePackage({
       name: "@acme/reader",
       version: "1.0.0",
-      requires: { api: 3 },
+      requires: { api: 4 },
       setup: (prism) => prism.tools.register({ name: "read_tool_result", execute }),
     });
     await assert.rejects(createAgent({ model, packages: [taken] }), { code: "tool_conflict" });
