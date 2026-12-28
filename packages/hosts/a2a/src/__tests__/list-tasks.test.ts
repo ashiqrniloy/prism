@@ -16,9 +16,10 @@ async function run(handle: Handle, user = "alice", contextId?: string): Promise<
 async function runInOrder(handle: Handle, count: number): Promise<string[]> {
   const out: string[] = [];
   for (let index = 0; index < count; index += 1) {
-    const before = Date.now();
     out.push((await run(handle)).id);
-    while (Date.now() === before) await Bun.sleep(1);
+    const completed = Date.now();
+    // Status timestamps are set at completion; wait so the next task cannot share this millisecond.
+    while (Date.now() === completed) await Bun.sleep(1);
   }
   return out;
 }
