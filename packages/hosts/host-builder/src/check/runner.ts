@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactSecrets } from "@arnilo/prism";
@@ -152,22 +153,23 @@ export async function runCheck<T>(options: RunCheckOptions): Promise<CheckOutcom
       };
 
     let raw: string | undefined;
-    let handle: number | undefined;
     try {
-      handle = openSync(resultFile, constants.O_RDONLY | constants.O_NOFOLLOW);
-      if (fstatSync(handle).size > MAX_CHECK_OUTPUT_BYTES) {
-        return {
-          ok: false,
-          error: { message: `The check result is larger than ${MAX_CHECK_OUTPUT_BYTES} bytes and was dropped.` },
-          timedOut: false,
-          truncated: true,
-        };
+      const handle = await open(resultFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        if ((await handle.stat()).size > MAX_CHECK_OUTPUT_BYTES) {
+          return {
+            ok: false,
+            error: { message: `The check result is larger than ${MAX_CHECK_OUTPUT_BYTES} bytes and was dropped.` },
+            timedOut: false,
+            truncated: true,
+          };
+        }
+        raw = await handle.readFile("utf8");
+      } finally {
+        await handle.close();
       }
-      raw = readFileSync(handle, "utf8");
     } catch {
       raw = undefined;
-    } finally {
-      if (handle !== undefined) closeSync(handle);
     }
     if (raw === undefined) {
       const detail = tail(Buffer.concat(err).toString("utf8") || Buffer.concat(out).toString("utf8"), secrets);

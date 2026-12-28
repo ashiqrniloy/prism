@@ -23,6 +23,7 @@ const ALLOWED = new Set([
 
 function scanFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
     const path = join(dir, entry.name);
     const relative = path.slice(root.length + 1);
     if (SKIP_DIR.test(relative)) continue;
@@ -39,7 +40,15 @@ test("retired_command_names_absent", () => {
   const offenders: string[] = [];
   for (const file of files) {
     if (ALLOWED.has(file)) continue;
-    if (PATTERN.test(readFileSync(join(root, file), "utf8"))) offenders.push(file);
+    let text: string;
+    try {
+      text = readFileSync(join(root, file), "utf8");
+    } catch (error) {
+      // Another test may create and remove a scratch file while the sweep walks the tree.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    if (PATTERN.test(text)) offenders.push(file);
   }
   assert.deepEqual(offenders, [], `a live file still names the retired 0.12 command shape:\n${offenders.join("\n")}`);
 });
