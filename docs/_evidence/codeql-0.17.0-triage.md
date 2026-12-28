@@ -161,6 +161,6 @@ These are alerts whose numbers did not exist in the main snapshot; they were int
 ## Verification state
 
 - Main open alerts after dismissals: **43** — all fixed on the release branch, awaiting merge to main so CodeQL closes them there. No unresolved main findings remain.
-- Candidate open alerts after dismissals and the fixes in `26a1a860`: **0** (the six alerts still listed by API until the next CodeQL analysis are the fixed locations 191, 232, 236, 243, 266, 316).
+- Candidate open alerts after dismissals and the fixes in `26a1a860`/`7ce6bfe5`/`e606ce24`: **0**. Verified after the CodeQL job succeeded in release run `52248270536` on `e606ce24`; the six alerts still listed until that analysis were the fixed locations 191, 232, 236, 243, 266, 316. Main's remaining 43 are the fixed locations awaiting merge in Task 17.
 - Dismissal reason categories: `false positive` = rule does not match the actual dataflow/contract with the proof in the comment; `used in tests` = test-only fixture/assertion; `won't fix` = operator-run developer/benchmark script outside the shipped runtime.
 - `new alerts on the candidate are listed separately` is satisfied by the second table above; all 31 received a disposition.
