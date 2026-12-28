@@ -364,6 +364,12 @@ async function measureProxyDownload() {
   });
   const proxy = createAllowListEgressProxy({ policy, resolve: async () => ["127.0.0.1"] });
   const { port } = await proxy.start();
+  // Force collection before and after the stream so retained garbage does not look like proxy buffering.
+  const collect = () => {
+    const bun = globalThis.Bun;
+    if (bun && typeof bun.gc === "function") bun.gc(true);
+  };
+  collect();
   const before = process.memoryUsage().rss;
   try {
     const samples = [];
@@ -394,6 +400,7 @@ async function measureProxyDownload() {
       if (n >= WARMUPS) samples.push(ms);
       if (bytes !== PROXY_DOWNLOAD_BYTES) throw new Error(`expected ${PROXY_DOWNLOAD_BYTES} bytes, got ${bytes}`);
     }
+    collect();
     const after = process.memoryUsage().rss;
     const residentDelta = after - before;
     const ceiling = 2 * 64 * 1024 ** 2;

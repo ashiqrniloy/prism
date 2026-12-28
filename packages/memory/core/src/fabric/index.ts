@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, opendir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, opendir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { JsonValue } from "@arnilo/prism";
 import { MemoryValidationError } from "../errors.js";
@@ -483,15 +483,32 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
   /** Each `log-<year>.md` as this store last wrote it, keyed the same way: a spill adds to it and parses nothing. */
   const yearLogs = new Map<string, { readonly document: LogDocument; readonly mtimeMs: number; readonly size: number }>();
 
+  /** Stat and read the same open handle so a concurrent replace cannot mix one file's metadata with another's text. */
+  async function readFileWithStat(
+    path: string,
+  ): Promise<{ readonly info: { readonly mtimeMs: number; readonly size: number }; readonly text: string } | undefined> {
+    const handle = await open(path, "r").catch(() => undefined);
+    if (!handle) return undefined;
+    try {
+      const raw = await handle.stat();
+      const info = { mtimeMs: Number(raw.mtimeMs), size: Number(raw.size) };
+      const text = await handle.readFile("utf8");
+      return { info, text };
+    } finally {
+      await handle.close();
+    }
+  }
+
   async function appendLog(newEntries: readonly LogEntry[]): Promise<void> {
     if (newEntries.length === 0) return;
     const logPath = join(root, LOG_FILE);
-    const info = await stat(logPath).catch(() => undefined);
+    const logState = await readFileWithStat(logPath).catch(() => undefined);
+    const info = logState?.info;
     // Any change since this store's own write (an edit, another process) is re-parsed from the file.
     const existing =
       logCache !== undefined && info !== undefined && info.mtimeMs === logCache.mtimeMs && info.size === logCache.size
         ? logCache.entries
-        : parseLogFile(await readFile(logPath, "utf8").catch(() => ""));
+        : parseLogFile(logState?.text ?? "");
     const combined = [...newEntries, ...existing];
     const kept = combined.slice(0, 2000);
     await atomicWriteFile(logPath, renderLogFile(kept));
@@ -508,11 +525,12 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     for (const [year, list] of byYear) {
       const path = join(root, `log-${year}.md`);
       const held = yearLogs.get(path);
-      const onDisk = await stat(path).catch(() => undefined);
+      const yearState = await readFileWithStat(path).catch(() => undefined);
+      const onDisk = yearState?.info;
       const document =
         held !== undefined && onDisk !== undefined && onDisk.mtimeMs === held.mtimeMs && onDisk.size === held.size
           ? held.document
-          : new LogDocument(parseLogFile(await readFile(path, "utf8").catch(() => "")));
+          : new LogDocument(parseLogFile(yearState?.text ?? ""));
       // Dropped until the write lands: a failed write must not leave a document that is ahead of its file.
       yearLogs.delete(path);
       document.add(list);
@@ -652,12 +670,13 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
         if (!isNoteRelPath(rel)) continue;
         seen.add(rel);
         const abs = join(root, rel);
-        const info = await stat(abs).catch(() => undefined);
-        if (!info) continue;
+        const fileState = await readFileWithStat(abs);
+        if (!fileState) continue;
+        const info = fileState.info;
         const known = fileMap.get(rel);
         if (!forceFull && known && known.mtimeMs === info.mtimeMs && known.size === info.size) continue;
         try {
-          const content = await readFile(abs, "utf8");
+          const content = fileState.text;
           const parsed = parseNoteFile(content, rel, classifyNote);
           let record = parsed;
           let rewritten = false;

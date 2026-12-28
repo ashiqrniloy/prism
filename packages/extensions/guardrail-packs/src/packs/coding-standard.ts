@@ -5,7 +5,7 @@ import { MUTATING_TOOLS } from "./options.js";
 import type { GuardrailPackDefinition } from "./types.js";
 
 const PATH_ARGS = ["path", "paths", "from", "to"] as const;
-const TEST_FILE_PATTERN = /(^|[\\/])(?:__tests__|tests?|specs?)[\\/]|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE_PATTERN = /(?:^|[\\/])(?:(?:__tests__|tests?|specs?)[\\/]|[^\\/]*\.(?:test|spec)\.[cm]?[jt]sx?$)/;
 const NULL_FILE = "/dev/null";
 const MAX_ROOTS = 16;
 

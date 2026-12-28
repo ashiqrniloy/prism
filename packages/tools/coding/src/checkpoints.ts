@@ -91,19 +91,34 @@ async function image(path: string, bytes?: Buffer, container?: DisposableSandbox
     if (exitCode !== 0 || end < 0 || !/^[0-7]{1,4}$/.test(mode)) throw new Error("cannot checkpoint sandbox file");
     return { bytes: bytes ?? stdout.subarray(end + 1), mode: Number.parseInt(mode, 8), link: false };
   }
-  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (!stat) return undefined;
-  const mode = stat.mode & 0o7777;
-  if (stat.isSymbolicLink()) return { bytes: await readlink(path, { encoding: "buffer" }), mode, link: true };
-  if (!stat.isFile()) throw new Error("unsupported checkpoint target");
-  if (bytes !== undefined) return { bytes, mode, link: false };
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  if (bytes !== undefined) {
+    const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) return undefined;
+    const mode = stat.mode & 0o7777;
+    if (stat.isSymbolicLink()) return { bytes: await readlink(path, { encoding: "buffer" }), mode, link: true };
+    if (!stat.isFile()) throw new Error("unsupported checkpoint target");
+    return { bytes, mode, link: false };
+  }
+  let handle: Awaited<ReturnType<typeof open>>;
   try {
-    if (!(await handle.stat()).isFile()) throw new Error("unsupported checkpoint target");
-    return { bytes: await handle.readFile(), mode, link: false };
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    if (code === "ELOOP") {
+      const stat = await lstat(path);
+      if (!stat.isSymbolicLink()) throw new Error("unsupported checkpoint target");
+      return { bytes: await readlink(path, { encoding: "buffer" }), mode: stat.mode & 0o7777, link: true };
+    }
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("unsupported checkpoint target");
+    return { bytes: await handle.readFile(), mode: stat.mode & 0o7777, link: false };
   } finally {
     await handle.close();
   }
