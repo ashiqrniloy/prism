@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.17.0-experimental.0] (release candidate)
+## [0.17.0-experimental.0] (2026-12-28)
 
 ### Changed
 

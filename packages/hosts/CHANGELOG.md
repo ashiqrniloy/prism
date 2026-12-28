@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.17.0] (release candidate)
+## [0.17.0] (2026-12-28)
 
 - `./ag-ui`: **Security (plan 278 Task 9.2):** the A2UI renderer now refuses a model path with a `__proto__` token (`/__proto__/x`, nested or through an array) before the batch is applied, and descends the data model only through own properties; a whole batch is dropped on one bad path. Component types are looked up with `Object.hasOwn`, so `constructor`, `toString` and `__proto__` render the unknown-component placeholder, and a component property named `__proto__` stays an own data key instead of changing `props`' prototype.
 - `./mcp-server`, `./driver-process`: **Security (plan 278 Task 9.2):** non-object vendor input (string, array, number or boolean) is now denied with `invalid_arguments` before any hook or prompt instead of being approved as `{}`; `null` or omitted arguments still mean `{}`. A custom permission codec that returns a non-object input gets a deny. An adapter for a free-text tool wraps the text itself, for example `{ input: "..." }`; Prism does not wrap it because an allow would then approve something other than what the vendor sent.

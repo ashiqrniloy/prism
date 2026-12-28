@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-## [0.17.0] (release candidate)
+## [0.17.0] (2026-12-28)
 
 Breaking release: the kernel API level advances to 4 and every first-party package moves to 0.17.0 (`@arnilo/prism-knowledge` to `0.17.0-experimental.0`). Follow the upgrade order in [docs/migration.md](docs/migration.md#0161--0170).
 

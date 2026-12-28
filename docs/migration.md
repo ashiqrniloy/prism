@@ -267,6 +267,8 @@ command with `bun --env-file=.env "$(command -v prism)" …`. On Alpine, install
 in that file keeps working. `relayCommand()` in `@arnilo/prism/driver-kit` returns two Bun flags before the CLI path: use
 the array as it is, not by position.
 
+Published 2026-12-28.
+
 ## 0.16.0 → 0.16.1
 
 Additive patch: nothing to change. Upgrade `@arnilo/prism`, `@arnilo/prism-hosts` and `@arnilo/prism-memory-system` to `0.16.1`; AI, extensions and tools stay at `0.16.0`, and knowledge at `0.16.0-experimental.0`. Peers stay `^0.16.0` and the API level stays 3. A session with no linked sessions and no recorded events behaves exactly as in 0.16.0. The new memory-system surface is opt-in: see [Linked sessions](../packages/memory/system/README.md#linked-sessions).

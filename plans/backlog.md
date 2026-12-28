@@ -2004,6 +2004,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 ## Knowledge npm latest dist-tag
 - Review (plan 260.1 Task 10, 2026-12-15): unchanged after 0.16.0 — `experimental` is `0.16.0-experimental.0` while `latest` still names `0.14.0-experimental.0`; needs an owner `npm dist-tag add` decision.
 - Review (plan 260.2 Task 11, 2026-12-21): unchanged; `experimental` is `0.16.0-experimental.0`, `latest` still `0.14.0-experimental.0`.
+- Review (plan 278 Task 17, 2026-12-28): unchanged after 0.17.0 — `experimental` is `0.17.0-experimental.0`, `latest` still names `0.14.0-experimental.0`; needs an owner npm 2FA `npm dist-tag` decision.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2829,6 +2830,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 ## Drop stale experimental dist-tag on @arnilo/prism-memory-system
 - Review (plan 260.1 Task 10, 2026-12-15): still present; `latest` is now `0.16.0` and `experimental` still names `0.13.0-experimental.0`.
 - Review (plan 260.2 Task 11, 2026-12-21): still present; `latest` is now `0.16.1`.
+- Review (plan 278 Task 17, 2026-12-28): still present; `latest` is now `0.17.0` and `experimental` still names `0.13.0-experimental.0`.
 - Section: Further Actions
 - Priority: P4
 - Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
@@ -4538,3 +4540,24 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/269-Phase-22-Part-B-Host-Runtime-Surfaces-Run-Trace-Ids-Live-Event-Sequence-An-Event-Reducer-Pending-Decisions-Session-Export-And-Graceful-Drain.md
 - What: Add a shared durable parking or routing path (or explicit documentation and tests) for parked MCP runs across instances, TTL and replay.
 - Why: Parked runs live in one process; another instance or TTL answers `unavailable`.
+
+## Run the deferred memory experiments before changing memory defaults
+- Section: Further Actions
+- Priority: P2
+- Source: plans/278-Release-0.17.0.md
+- What: Finish plan 223 Tasks 1, 1.1, 2, 3, 4 and 5 (combined development check, gate A acceptance, defaults/claims and graduation) and decide whether LTM, Rehearsal and Sleep turn on by default.
+- Why: 0.17.0 ships STM-only by owner decision; the rest stays experimental and off until the experiments settle.
+
+## Make host-builder example generation safe for concurrent pack and test
+- Section: Further Actions
+- Priority: P2
+- Source: plans/278-Release-0.17.0.md
+- What: Make `scripts/host-builder-index.mjs --sources-only` atomic or locked, or isolate its output per pack, so it never deletes shared `packages/hosts/host-builder/data/examples` under a concurrent reader.
+- Why: Two 0.17.0 tag preflights failed gate suites with ENOENT in that directory; reruns on the same SHA passed.
+
+## Give the CodeQL analysis job headroom
+- Section: Further Actions
+- Priority: P3
+- Source: plans/278-Release-0.17.0.md
+- What: Raise `security.yml`'s `codeql` `timeout-minutes` above 10 or trim scanned paths so a busy runner finishes inside the limit.
+- Why: The first `v0.17.0` tag run hit the 10-minute limit while later runs took 8–9 minutes.
