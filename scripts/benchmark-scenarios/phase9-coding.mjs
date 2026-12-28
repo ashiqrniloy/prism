@@ -7,13 +7,14 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { createMemoryToolEffectStore } from "../../src/index.ts";
 import {
+  createAllowListEgressProxy,
   createBoundGitRunner,
+  createEgressPolicy,
   createGitAwareRepositoryOperations,
   createGitHubForge,
   createLanguageIntelligence,
   createProcessSessions,
-} from "../../packages/coding-agent/dist/index.js";
-import { createAllowListEgressProxy, createEgressPolicy } from "../../packages/coding-security/dist/index.js";
+} from "../../packages/tools/coding/src/index.ts";
 import { resolveAgUiA2UiLimits } from "../../packages/hosts/ag-ui/src/a2ui.ts";
 import { createAgUiEventMapper } from "../../packages/hosts/ag-ui/src/ag-ui-mapper.ts";
 import { DEFAULT_AG_UI_LIMITS } from "../../packages/hosts/ag-ui/src/limits.ts";
@@ -29,7 +30,7 @@ const FORGE_PAGES = 100;
 const PROXY_DOWNLOAD_BYTES = 64 * 1024 ** 2; // 64 MiB, exactly the default response cap
 const RENDERER_OPS = 1_000; // 1,000-op A2UI surface stream (Task 14 renderer)
 const MAPPER_EVENTS = 1_000; // 1,000-event sync-projection mapper stream (Task 15 sync path)
-const FAKE_LSP = fileURLToPath(new URL("../../packages/coding-agent/src/__tests__/fixtures/fake-lsp.mjs", import.meta.url));
+const FAKE_LSP = fileURLToPath(new URL("../../packages/tools/coding/src/agent/__tests__/fixtures/fake-lsp.mjs", import.meta.url));
 
 const ceilings = {
   enumerationList: 2_000,

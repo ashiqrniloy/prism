@@ -54,8 +54,10 @@ export async function remoteConformance(
   // host-gate: the conformance factory module path is supplied by the caller at runtime.
   const create: RemoteAgentFactory = (await import(factory.module)).create;
   assert.equal(typeof create, "function", "factory module must export create");
-  const legs: RemoteConformanceLeg[] = [];
-  for (const transport of options.transports ?? ["stdio", "websocket", "http"]) {
+  // Each transport owns its temp directories, child process, or listener; run the transports together
+  // so the default call stays within one transport's budget while keeping leg order deterministic.
+  const runTransport = async (transport: ConformanceTransport): Promise<RemoteConformanceLeg[]> => {
+    const transportLegs: RemoteConformanceLeg[] = [];
     for (const leg of ["run", "stream", "steer", "abort", "resume", "HostUi", "commands", "suspension on disconnect"]) {
       const directory = await mkdtemp(join(tmpdir(), "prism-remote-conformance-"));
       let served: ServedAgent | undefined;
@@ -216,11 +218,16 @@ export async function remoteConformance(
           options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           `${transport}/${leg}`,
         );
-        legs.push({ transport, leg, passed: true });
+        transportLegs.push({ transport, leg, passed: true });
       } catch (error) {
         // Avoid echoing a credential even when an assertion includes a remote payload.
         const message = error instanceof Error ? error.message : "conformance failed";
-        legs.push({ transport, leg, passed: false, error: served?.token ? message.replaceAll(served.token, "[redacted]") : message });
+        transportLegs.push({
+          transport,
+          leg,
+          passed: false,
+          error: served?.token ? message.replaceAll(served.token, "[redacted]") : message,
+        });
       } finally {
         stopped = true;
         release?.();
@@ -230,6 +237,11 @@ export async function remoteConformance(
         await rm(directory, { recursive: true, force: true });
       }
     }
-  }
+    return transportLegs;
+  };
+  const perTransport = await Promise.all(
+    (options.transports ?? ["stdio", "websocket", "http"]).map((transport) => runTransport(transport)),
+  );
+  const legs = perTransport.flat();
   return { legs, failures: legs.filter((leg) => !leg.passed) };
 }
